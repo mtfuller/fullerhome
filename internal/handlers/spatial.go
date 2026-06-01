@@ -175,7 +175,7 @@ func (h *HomeMapHandler) ListMarkers(w http.ResponseWriter, r *http.Request) {
 	levelID := chi.URLParam(r, "levelID")
 
 	rows, err := h.db.QueryContext(r.Context(),
-		`SELECT id, level_id, label, category, x_coordinate, y_coordinate, notes, updated_at
+		`SELECT id, level_id, label, category, x_coordinate, y_coordinate, notes, room_id, updated_at
 		 FROM asset_markers WHERE level_id = ?`, levelID)
 	if err != nil {
 		h.internalError(w, "list markers", err)
@@ -187,13 +187,18 @@ func (h *HomeMapHandler) ListMarkers(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var m domain.AssetMarker
 		var id, levelIDStr string
+		var roomIDStr sql.NullString
 		if err := rows.Scan(&id, &levelIDStr, &m.Label, &m.Category,
-			&m.XCoordinate, &m.YCoordinate, &m.Notes, &m.UpdatedAt); err != nil {
+			&m.XCoordinate, &m.YCoordinate, &m.Notes, &roomIDStr, &m.UpdatedAt); err != nil {
 			h.internalError(w, "scan marker", err)
 			return
 		}
 		m.ID = uuid.MustParse(id)
 		m.LevelID = uuid.MustParse(levelIDStr)
+		if roomIDStr.Valid {
+			rid := uuid.MustParse(roomIDStr.String)
+			m.RoomID = &rid
+		}
 		markers = append(markers, m)
 	}
 	writeJSON(w, http.StatusOK, markers)
@@ -220,11 +225,18 @@ func (h *HomeMapHandler) CreateMarker(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:   time.Now(),
 	}
 
+	var roomID interface{} = nil
+	if req.RoomID != "" {
+		rid := uuid.MustParse(req.RoomID)
+		marker.RoomID = &rid
+		roomID = req.RoomID
+	}
+
 	_, err := h.db.ExecContext(r.Context(),
-		`INSERT INTO asset_markers (id, level_id, label, category, x_coordinate, y_coordinate, notes, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO asset_markers (id, level_id, label, category, x_coordinate, y_coordinate, notes, room_id, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		marker.ID.String(), marker.LevelID.String(), marker.Label, string(marker.Category),
-		marker.XCoordinate, marker.YCoordinate, marker.Notes, marker.UpdatedAt,
+		marker.XCoordinate, marker.YCoordinate, marker.Notes, roomID, marker.UpdatedAt,
 	)
 	if err != nil {
 		h.internalError(w, "create marker", err)
@@ -245,10 +257,15 @@ func (h *HomeMapHandler) UpdateMarker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var roomID interface{} = nil
+	if req.RoomID != "" {
+		roomID = req.RoomID
+	}
+
 	now := time.Now()
 	res, err := h.db.ExecContext(r.Context(),
-		`UPDATE asset_markers SET label=?, category=?, x_coordinate=?, y_coordinate=?, notes=?, updated_at=? WHERE id=?`,
-		req.Label, string(req.Category), req.XCoordinate, req.YCoordinate, req.Notes, now, markerID,
+		`UPDATE asset_markers SET label=?, category=?, x_coordinate=?, y_coordinate=?, notes=?, room_id=?, updated_at=? WHERE id=?`,
+		req.Label, string(req.Category), req.XCoordinate, req.YCoordinate, req.Notes, roomID, now, markerID,
 	)
 	if err != nil {
 		h.internalError(w, "update marker", err)
@@ -261,16 +278,21 @@ func (h *HomeMapHandler) UpdateMarker(w http.ResponseWriter, r *http.Request) {
 
 	var m domain.AssetMarker
 	var id, levelIDStr string
+	var roomIDStr sql.NullString
 	err = h.db.QueryRowContext(r.Context(),
-		`SELECT id, level_id, label, category, x_coordinate, y_coordinate, notes, updated_at FROM asset_markers WHERE id=?`,
+		`SELECT id, level_id, label, category, x_coordinate, y_coordinate, notes, room_id, updated_at FROM asset_markers WHERE id=?`,
 		markerID,
-	).Scan(&id, &levelIDStr, &m.Label, &m.Category, &m.XCoordinate, &m.YCoordinate, &m.Notes, &m.UpdatedAt)
+	).Scan(&id, &levelIDStr, &m.Label, &m.Category, &m.XCoordinate, &m.YCoordinate, &m.Notes, &roomIDStr, &m.UpdatedAt)
 	if err != nil {
 		h.internalError(w, "fetch updated marker", err)
 		return
 	}
 	m.ID = uuid.MustParse(id)
 	m.LevelID = uuid.MustParse(levelIDStr)
+	if roomIDStr.Valid {
+		rid := uuid.MustParse(roomIDStr.String)
+		m.RoomID = &rid
+	}
 	writeJSON(w, http.StatusOK, m)
 }
 
@@ -586,7 +608,7 @@ func (h *HomeMapHandler) queryLevel(r *http.Request, levelID string) (domain.Hom
 
 func (h *HomeMapHandler) queryAllMarkers(r *http.Request) ([]domain.AssetMarker, error) {
 	rows, err := h.db.QueryContext(r.Context(),
-		`SELECT id, level_id, label, category, x_coordinate, y_coordinate, notes, updated_at FROM asset_markers`)
+		`SELECT id, level_id, label, category, x_coordinate, y_coordinate, notes, room_id, updated_at FROM asset_markers`)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return []domain.AssetMarker{}, nil
@@ -599,12 +621,17 @@ func (h *HomeMapHandler) queryAllMarkers(r *http.Request) ([]domain.AssetMarker,
 	for rows.Next() {
 		var m domain.AssetMarker
 		var id, levelIDStr string
+		var roomIDStr sql.NullString
 		if err := rows.Scan(&id, &levelIDStr, &m.Label, &m.Category,
-			&m.XCoordinate, &m.YCoordinate, &m.Notes, &m.UpdatedAt); err != nil {
+			&m.XCoordinate, &m.YCoordinate, &m.Notes, &roomIDStr, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
 		m.ID = uuid.MustParse(id)
 		m.LevelID = uuid.MustParse(levelIDStr)
+		if roomIDStr.Valid {
+			rid := uuid.MustParse(roomIDStr.String)
+			m.RoomID = &rid
+		}
 		markers = append(markers, m)
 	}
 	return markers, nil

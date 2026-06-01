@@ -1,7 +1,7 @@
 import { StrictMode, useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HomeMapCanvas, type EditMode, type Selection, type GhostLevel } from './HomeMapCanvas'
-import type { HomeLevel, AssetMarker, Room, Zone, WallSegment, MarkerCategory, ZoneType, HomeMapState, Point, MapConfig, GridUnit, BreakerPanel, Circuit, CircuitConnection, MarkerEvent, EventType } from './types'
+import type { HomeLevel, AssetMarker, Room, Zone, WallSegment, MarkerCategory, ZoneType, LevelType, HomeMapState, Point, MapConfig, GridUnit, BreakerPanel, Circuit, CircuitConnection, MarkerEvent, EventType } from './types'
 import {
   PALETTE, LEVEL_TYPE_LABELS, LEVEL_TYPE_ORDER, MARKER_CATEGORY_LABELS, MARKER_CATEGORY_COLOURS,
   ZONE_TYPE_LABELS, ZONE_TYPE_COLOURS, GRID_UNIT_LABELS, EVENT_TYPE_LABELS, EVENT_TYPE_COLOURS,
@@ -30,19 +30,19 @@ const api = {
   async deleteLevel(id: string) {
     await fetch(`/api/v1/levels/${id}`, { method: 'DELETE' })
   },
-  async createMarker(levelId: string, label: string, category: string, x: number, y: number, notes: string): Promise<AssetMarker> {
+  async createMarker(levelId: string, label: string, category: string, x: number, y: number, notes: string, roomId: string | null = null): Promise<AssetMarker> {
     const r = await fetch(`/api/v1/levels/${levelId}/markers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ label, category, x_coordinate: x, y_coordinate: y, notes }),
+      body: JSON.stringify({ label, category, x_coordinate: x, y_coordinate: y, notes, room_id: roomId ?? '' }),
     })
     return r.json()
   },
-  async updateMarker(levelId: string, id: string, label: string, category: string, x: number, y: number, notes: string): Promise<AssetMarker> {
+  async updateMarker(levelId: string, id: string, label: string, category: string, x: number, y: number, notes: string, roomId: string | null = null): Promise<AssetMarker> {
     const r = await fetch(`/api/v1/levels/${levelId}/markers/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ label, category, x_coordinate: x, y_coordinate: y, notes }),
+      body: JSON.stringify({ label, category, x_coordinate: x, y_coordinate: y, notes, room_id: roomId ?? '' }),
     })
     return r.json()
   },
@@ -186,6 +186,21 @@ function levelTypeOptions(existingLevels: HomeLevel[], excludeLevelId?: string):
   }))
 }
 
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function nearestRoom(x: number, y: number, rooms: Room[]): Room | null {
+  if (rooms.length === 0) return null
+  let nearest: Room | null = null
+  let minDist = Infinity
+  for (const r of rooms) {
+    const d = Math.hypot(x - r.x_coordinate, y - r.y_coordinate)
+    if (d < minDist) { minDist = d; nearest = r }
+  }
+  return nearest
+}
+
+const ZONE_LEVEL_TYPES: LevelType[] = ['GROUND', 'YARD', 'GARAGE']
+
 // ─── Main App ─────────────────────────────────────────────────────────────────
 
 type LevelState = { walls: WallSegment[]; markers: AssetMarker[]; rooms: Room[]; zones: Zone[] }
@@ -208,6 +223,8 @@ function App({ initialState }: { initialState: HomeMapState }) {
   const markers = allMarkers.filter(m => m.level_id === activeLevelId)
   const rooms = allRooms.filter(r => r.level_id === activeLevelId)
   const zones = allZones.filter(z => z.level_id === activeLevelId)
+
+  const canUseZones = activeLevel ? (ZONE_LEVEL_TYPES as string[]).includes(activeLevel.type) : false
 
   // Ghost levels: all other levels' data
   const ghostLevels: GhostLevel[] = levels
@@ -284,6 +301,11 @@ function App({ initialState }: { initialState: HomeMapState }) {
     const cfg = mapConfigs[activeLevelId]
     if (cfg) { setMapZoom(cfg.zoom); setMapOpacity(cfg.opacity) }
   }, [activeLevelId]) // eslint-disable-line
+
+  // Reset zone mode when switching to a level that doesn't support zones
+  useEffect(() => {
+    if (mode === 'zone' && !canUseZones) setMode('select')
+  }, [canUseZones]) // eslint-disable-line
 
   // Load breaker panels when circuit overlay opens
   useEffect(() => {
@@ -419,10 +441,18 @@ function App({ initialState }: { initialState: HomeMapState }) {
     if (!activeLevelId) return
     const marker = allMarkers.find(m => m.id === id)
     if (!marker) return
+    let roomId = marker.room_id ?? null
+    if (marker.category === 'OUTLET' || marker.category === 'SWITCH') {
+      const nr = nearestRoom(x, y, rooms)
+      roomId = nr?.id ?? null
+    }
     try {
-      await api.updateMarker(activeLevelId, id, marker.label, String(marker.category), x, y, marker.notes)
+      const updated = await api.updateMarker(activeLevelId, id, marker.label, String(marker.category), x, y, marker.notes, roomId)
+      if (roomId !== marker.room_id) {
+        setAllMarkers(prev => prev.map(m => m.id === updated.id ? updated : m))
+      }
     } catch { setSaveError('Save failed') }
-  }, [activeLevelId, allMarkers])
+  }, [activeLevelId, allMarkers, rooms])
 
   // Room mutations
   const handleRoomPlace = useCallback((x: number, y: number) => {
@@ -563,10 +593,15 @@ function App({ initialState }: { initialState: HomeMapState }) {
   const selectedZone = selection.kind === 'zone' ? allZones.find(z => z.id === selection.zoneId) ?? null : null
 
   // Circuit overlay derived values — manual panel takes priority over auto-highlight
+  // Include the selected marker itself so it gets a glow ring even when it's the only
+  // connection on the circuit (e.g. panel is on a different floor with no other outlets).
   const circuitOverlayIds = useMemo(() => {
     if (showCircuitPanel) return circuitConnections.map(c => c.marker_id)
-    return markerCircuitPeers?.peerIds ?? []
-  }, [showCircuitPanel, circuitConnections, markerCircuitPeers])
+    if (!markerCircuitPeers) return []
+    const ids = new Set(markerCircuitPeers.peerIds)
+    if (selectedMarkerId) ids.add(selectedMarkerId)
+    return [...ids]
+  }, [showCircuitPanel, circuitConnections, markerCircuitPeers, selectedMarkerId])
   const circuitPanelMarkerId = useMemo(() => {
     if (showCircuitPanel) {
       const panel = circuitPanels.find(p => p.id === selectedOverlayPanelId)
@@ -618,7 +653,7 @@ function App({ initialState }: { initialState: HomeMapState }) {
         {([
           ['select', 'Select (S)'],
           ['draw', 'Draw Walls (D)'],
-          ['zone', 'Draw Zone (Z)'],
+          ...(canUseZones ? [['zone', 'Draw Zone (Z)']] : []) as [EditMode, string][],
           ['room', 'Room Label (R)'],
           ['marker', 'Place Marker (M)'],
         ] as [EditMode, string][]).map(([m, label]) => (
@@ -1014,10 +1049,11 @@ function App({ initialState }: { initialState: HomeMapState }) {
               <MarkerProps
                 marker={selectedMarker}
                 levelId={activeLevelId}
+                rooms={rooms}
                 circuitLabel={markerCircuitPeers?.label ?? null}
                 circuitPeerCount={markerCircuitPeers?.peerIds.length ?? 0}
-                onUpdate={async (label, category, notes) => {
-                  const updated = await api.updateMarker(activeLevelId, selectedMarker.id, label, category, selectedMarker.x_coordinate, selectedMarker.y_coordinate, notes)
+                onUpdate={async (label, category, notes, roomId) => {
+                  const updated = await api.updateMarker(activeLevelId, selectedMarker.id, label, category, selectedMarker.x_coordinate, selectedMarker.y_coordinate, notes, roomId)
                   setAllMarkers(ms => ms.map(m => m.id === updated.id ? updated : m))
                 }}
                 onDelete={() => handleMarkerDelete(selectedMarker.id)}
@@ -1097,7 +1133,11 @@ function App({ initialState }: { initialState: HomeMapState }) {
           onConfirm={async vals => {
             const d = markerDialog
             setMarkerDialog(null)
-            const m = await api.createMarker(activeLevelId, vals.label || 'Marker', selectedCategory, d.x, d.y, vals.notes)
+            let roomId: string | null = null
+            if (selectedCategory === 'OUTLET' || selectedCategory === 'SWITCH') {
+              roomId = nearestRoom(d.x, d.y, rooms)?.id ?? null
+            }
+            const m = await api.createMarker(activeLevelId, vals.label || 'Marker', selectedCategory, d.x, d.y, vals.notes, roomId)
             setAllMarkers(prev => [...prev, m])
           }}
           onCancel={() => setMarkerDialog(null)}
@@ -1176,23 +1216,25 @@ function VertexProps({ wallId, pointIndex, walls, onWallsChange }: {
   )
 }
 
-function MarkerProps({ marker, levelId, circuitLabel, circuitPeerCount, onUpdate, onDelete }: {
+function MarkerProps({ marker, levelId, rooms, circuitLabel, circuitPeerCount, onUpdate, onDelete }: {
   marker: AssetMarker
   levelId: string
+  rooms: Room[]
   circuitLabel: string | null
   circuitPeerCount: number
-  onUpdate: (label: string, category: string, notes: string) => void
+  onUpdate: (label: string, category: string, notes: string, roomId: string | null) => void
   onDelete: () => void
 }) {
   const [label, setLabel] = useState(marker.label)
   const [category, setCategory] = useState<MarkerCategory>(marker.category)
   const [notes, setNotes] = useState(marker.notes)
+  const [roomId, setRoomId] = useState<string | null>(marker.room_id)
   const [events, setEvents] = useState<MarkerEvent[]>([])
   const [newEventType, setNewEventType] = useState<EventType>('NOTE')
   const [newEventNote, setNewEventNote] = useState('')
   const [addingEvent, setAddingEvent] = useState(false)
 
-  useEffect(() => { setLabel(marker.label); setCategory(marker.category); setNotes(marker.notes) }, [marker.id])
+  useEffect(() => { setLabel(marker.label); setCategory(marker.category); setNotes(marker.notes); setRoomId(marker.room_id) }, [marker.id])
 
   useEffect(() => {
     setEvents([])
@@ -1237,8 +1279,17 @@ function MarkerProps({ marker, levelId, circuitLabel, circuitPeerCount, onUpdate
       <textarea value={notes} onChange={e => setNotes(e.target.value)}
         style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
       <PropRow label="Position" value={`${marker.x_coordinate.toFixed(1)}%, ${marker.y_coordinate.toFixed(1)}%`} />
+      {(marker.category === 'OUTLET' || marker.category === 'SWITCH') && (
+        <>
+          <PropLabel>Room</PropLabel>
+          <select value={roomId ?? ''} onChange={e => setRoomId(e.target.value || null)} style={inputStyle}>
+            <option value="">— no room —</option>
+            {rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        </>
+      )}
       <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-        <button onClick={() => onUpdate(label, category, notes)} style={btnStyle('primary')}>Save</button>
+        <button onClick={() => onUpdate(label, category, notes, roomId)} style={btnStyle('primary')}>Save</button>
         <button onClick={onDelete} style={btnStyle('danger')}>Delete</button>
       </div>
 

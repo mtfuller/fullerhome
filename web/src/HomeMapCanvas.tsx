@@ -349,6 +349,28 @@ export function HomeMapCanvas({
       ctx.fillText(room.name, rx, ry + 4)
     })
 
+    // Room connections: subtle dotted lines from outlets/switches to their room label
+    ms.forEach(marker => {
+      if (marker.category !== 'OUTLET' && marker.category !== 'SWITCH') return
+      if (!marker.room_id) return
+      const room = rs.find(r => r.id === marker.room_id)
+      if (!room) return
+      const mx2 = toPx(marker.x_coordinate, W)
+      const my2 = toPx(marker.y_coordinate, H)
+      const rx = toPx(room.x_coordinate, W)
+      const ry = toPx(room.y_coordinate, H)
+      ctx.strokeStyle = PALETTE.sage
+      ctx.lineWidth = 0.8
+      ctx.setLineDash([3, 6])
+      ctx.globalAlpha = 0.3
+      ctx.beginPath()
+      ctx.moveTo(mx2, my2)
+      ctx.lineTo(rx, ry)
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.globalAlpha = 1
+    })
+
     // Markers
     ms.forEach(marker => {
       const mx = toPx(marker.x_coordinate, W), my = toPx(marker.y_coordinate, H)
@@ -378,10 +400,18 @@ export function HomeMapCanvas({
     })
 
     // Circuit overlay: wiring lines + amber glow rings
+    // Panel may be on a ghost level (different floor) — search active then ghost markers
     const overlayIds = circuitOverlayIdsRef.current
     const panelMId = circuitPanelMarkerIdRef.current
     if (overlayIds.length > 0) {
-      const panelMarker = panelMId ? ms.find(m => m.id === panelMId) : null
+      let panelMarker = panelMId ? ms.find(m => m.id === panelMId) ?? null : null
+      let panelIsGhost = false
+      if (!panelMarker && panelMId) {
+        for (const ghost of ghosts) {
+          const found = ghost.markers.find(m => m.id === panelMId)
+          if (found) { panelMarker = found; panelIsGhost = true; break }
+        }
+      }
       const pmx = panelMarker ? toPx(panelMarker.x_coordinate, W) : null
       const pmy = panelMarker ? toPx(panelMarker.y_coordinate, H) : null
 
@@ -389,7 +419,7 @@ export function HomeMapCanvas({
       connectedOnLevel.forEach(m => {
         const mx2 = toPx(m.x_coordinate, W)
         const my2 = toPx(m.y_coordinate, H)
-        if (pmx !== null && pmy !== null) {
+        if (pmx !== null && pmy !== null && !panelIsGhost) {
           ctx.strokeStyle = '#f59e0b'
           ctx.lineWidth = 1.5
           ctx.setLineDash([5, 3])
@@ -408,11 +438,13 @@ export function HomeMapCanvas({
         ctx.stroke()
       })
       if (panelMarker && pmx !== null && pmy !== null) {
+        ctx.globalAlpha = panelIsGhost ? 0.45 : 1
         ctx.beginPath()
         ctx.arc(pmx, pmy, MARKER_HALF + 8, 0, Math.PI * 2)
         ctx.strokeStyle = '#f59e0b'
         ctx.lineWidth = 2.5
         ctx.stroke()
+        ctx.globalAlpha = 1
       }
     }
 

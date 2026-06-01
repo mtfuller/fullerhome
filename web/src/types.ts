@@ -85,6 +85,7 @@ export interface AssetMarker {
   x_coordinate: number
   y_coordinate: number
   notes: string
+  room_id: string | null
   updated_at: string
 }
 
