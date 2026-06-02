@@ -68,6 +68,7 @@ type AssetMarker struct {
 	XCoordinate float64        `json:"x_coordinate"`
 	YCoordinate float64        `json:"y_coordinate"`
 	Notes       string         `json:"notes"`
+	RoomID      *uuid.UUID     `json:"room_id"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 }
 
@@ -124,6 +125,7 @@ type CreateMarkerRequest struct {
 	XCoordinate float64        `json:"x_coordinate"`
 	YCoordinate float64        `json:"y_coordinate"`
 	Notes       string         `json:"notes"`
+	RoomID      string         `json:"room_id"`
 }
 
 type UpdateMarkerRequest struct {
@@ -132,6 +134,7 @@ type UpdateMarkerRequest struct {
 	XCoordinate float64        `json:"x_coordinate"`
 	YCoordinate float64        `json:"y_coordinate"`
 	Notes       string         `json:"notes"`
+	RoomID      string         `json:"room_id"`
 }
 
 type CreateZoneRequest struct {

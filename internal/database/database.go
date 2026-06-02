@@ -113,6 +113,7 @@ func Migrate(db *DB) error {
 
 	// Additive column migrations — tolerate "duplicate column" errors on re-run
 	_, _ = db.Exec(`ALTER TABLE spatial_levels ADD COLUMN map_config_json TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE asset_markers ADD COLUMN room_id TEXT REFERENCES rooms(id) ON DELETE SET NULL`)
 
 	// marker_events: timestamped maintenance log per asset marker
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS marker_events (
