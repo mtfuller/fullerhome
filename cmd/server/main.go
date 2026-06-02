@@ -49,11 +49,14 @@ func main() {
 	health := handlers.NewHealthHandler(db)
 	homeMap := handlers.NewHomeMapHandler(db, logger)
 	electrical := handlers.NewElectricalHandler(db, logger)
+	projects := handlers.NewProjectHandler(db, logger)
 
 	r.Get("/health", health.Check)
 	r.Get("/", homeMap.Dashboard)
 	r.Get("/home-map", homeMap.HomeMap)
 	r.Get("/electrical", electrical.ElectricalPage)
+	r.Get("/projects", projects.ProjectsPage)
+	r.Get("/projects/{projectID}", projects.ProjectDetailPage)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/geocode", homeMap.Geocode)
@@ -96,6 +99,27 @@ func main() {
 		r.Get("/circuits/{circuitID}/connections", electrical.ListConnections)
 		r.Post("/circuits/{circuitID}/connections", electrical.CreateConnection)
 		r.Delete("/circuit-connections/{connectionID}", electrical.DeleteConnection)
+
+		r.Get("/projects", projects.ListProjects)
+		r.Post("/projects", projects.CreateProject)
+		r.Get("/projects/{projectID}", projects.GetProject)
+		r.Put("/projects/{projectID}", projects.UpdateProject)
+		r.Delete("/projects/{projectID}", projects.DeleteProject)
+
+		r.Get("/projects/{projectID}/materials", projects.ListMaterials)
+		r.Post("/projects/{projectID}/materials", projects.CreateMaterial)
+		r.Put("/project-materials/{materialID}", projects.UpdateMaterial)
+		r.Delete("/project-materials/{materialID}", projects.DeleteMaterial)
+
+		r.Get("/projects/{projectID}/links", projects.ListLinks)
+		r.Post("/projects/{projectID}/links", projects.CreateLink)
+		r.Put("/project-links/{linkID}", projects.UpdateLink)
+		r.Delete("/project-links/{linkID}", projects.DeleteLink)
+
+		r.Get("/projects/{projectID}/markers", projects.ListProjectMarkers)
+		r.Post("/projects/{projectID}/markers", projects.CreateProjectMarker)
+		r.Put("/project-markers/{markerID}", projects.UpdateProjectMarker)
+		r.Delete("/project-markers/{markerID}", projects.DeleteProjectMarker)
 	})
 
 	srv := &http.Server{
