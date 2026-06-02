@@ -244,6 +244,94 @@ export interface MarkerEvent {
   created_at: string
 }
 
+// ─── Project types ────────────────────────────────────────────────────────────
+
+export type ProjectStatus = 'PLANNING' | 'ACTIVE' | 'ON_HOLD' | 'DONE'
+
+export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
+  PLANNING: 'Planning',
+  ACTIVE: 'Active',
+  ON_HOLD: 'On Hold',
+  DONE: 'Done',
+}
+
+export const PROJECT_STATUS_COLOURS: Record<ProjectStatus, string> = {
+  PLANNING: '#3c6255',
+  ACTIVE: '#065f46',
+  ON_HOLD: '#92400e',
+  DONE: '#4b5563',
+}
+
+export const PROJECT_STATUS_BG: Record<ProjectStatus, string> = {
+  PLANNING: '#e8f0ed',
+  ACTIVE: '#d1fae5',
+  ON_HOLD: '#fef3c7',
+  DONE: '#f3f4f6',
+}
+
+export type ProjectMarkerAction = 'ADD' | 'MODIFY' | 'REMOVE'
+
+export const PROJECT_MARKER_ACTION_LABELS: Record<ProjectMarkerAction, string> = {
+  ADD: 'Add',
+  MODIFY: 'Modify',
+  REMOVE: 'Remove',
+}
+
+export const PROJECT_MARKER_ACTION_COLOURS: Record<ProjectMarkerAction, string> = {
+  ADD: '#3c6255',
+  MODIFY: '#a66c56',
+  REMOVE: '#dc2626',
+}
+
+export interface Project {
+  id: string
+  name: string
+  status: ProjectStatus
+  description: string
+  estimated_cost_cents: number
+  actual_cost_cents: number
+  estimated_hours: number
+  actual_hours: number
+  start_date: string
+  target_date: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectMaterial {
+  id: string
+  project_id: string
+  name: string
+  quantity: number
+  unit: string
+  unit_cost_cents: number
+  purchase_url: string
+  notes: string
+  updated_at: string
+}
+
+export interface ProjectLink {
+  id: string
+  project_id: string
+  label: string
+  url: string
+  link_type: string
+  updated_at: string
+}
+
+export interface ProjectMarker {
+  id: string
+  project_id: string
+  level_id: string
+  label: string
+  category: MarkerCategory
+  action: ProjectMarkerAction
+  x_coordinate: number
+  y_coordinate: number
+  notes: string
+  updated_at: string
+}
+
 export function parseWalls(json: string): WallSegment[] {
   try {
     const parsed = JSON.parse(json)

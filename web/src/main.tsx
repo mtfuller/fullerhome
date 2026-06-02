@@ -1,10 +1,12 @@
 import { StrictMode, useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HomeMapCanvas, type EditMode, type Selection, type GhostLevel } from './HomeMapCanvas'
-import type { HomeLevel, AssetMarker, Room, Zone, WallSegment, MarkerCategory, ZoneType, LevelType, HomeMapState, Point, MapConfig, GridUnit, BreakerPanel, Circuit, CircuitConnection, MarkerEvent, EventType } from './types'
+import type { HomeLevel, AssetMarker, Room, Zone, WallSegment, MarkerCategory, ZoneType, LevelType, HomeMapState, Point, MapConfig, GridUnit, BreakerPanel, Circuit, CircuitConnection, MarkerEvent, EventType, Project, ProjectMarker, ProjectMarkerAction } from './types'
 import {
   PALETTE, LEVEL_TYPE_LABELS, LEVEL_TYPE_ORDER, MARKER_CATEGORY_LABELS, MARKER_CATEGORY_COLOURS,
   ZONE_TYPE_LABELS, ZONE_TYPE_COLOURS, GRID_UNIT_LABELS, EVENT_TYPE_LABELS, EVENT_TYPE_COLOURS,
+  PROJECT_STATUS_LABELS, PROJECT_STATUS_BG, PROJECT_STATUS_COLOURS,
+  PROJECT_MARKER_ACTION_LABELS, PROJECT_MARKER_ACTION_COLOURS,
   parseWalls, newId,
 } from './types'
 
@@ -86,6 +88,36 @@ const api = {
   },
   async deleteZone(levelId: string, id: string) {
     await fetch(`/api/v1/levels/${levelId}/zones/${id}`, { method: 'DELETE' })
+  },
+}
+
+const projectApi = {
+  async list(): Promise<Project[]> {
+    const r = await fetch('/api/v1/projects')
+    return r.json()
+  },
+  async listMarkers(projectId: string): Promise<ProjectMarker[]> {
+    const r = await fetch(`/api/v1/projects/${projectId}/markers`)
+    return r.json()
+  },
+  async createMarker(projectId: string, levelId: string, label: string, category: MarkerCategory, action: ProjectMarkerAction, x: number, y: number, notes: string): Promise<ProjectMarker> {
+    const r = await fetch(`/api/v1/projects/${projectId}/markers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ level_id: levelId, label, category, action, x_coordinate: x, y_coordinate: y, notes }),
+    })
+    return r.json()
+  },
+  async updateMarker(id: string, label: string, category: MarkerCategory, action: ProjectMarkerAction, x: number, y: number, notes: string): Promise<ProjectMarker> {
+    const r = await fetch(`/api/v1/project-markers/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label, category, action, x_coordinate: x, y_coordinate: y, notes }),
+    })
+    return r.json()
+  },
+  async deleteMarker(id: string) {
+    await fetch(`/api/v1/project-markers/${id}`, { method: 'DELETE' })
   },
 }
 
@@ -294,6 +326,37 @@ function App({ initialState }: { initialState: HomeMapState }) {
   // Search
   const [searchQuery, setSearchQuery] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
+
+  // Projects
+  const [allProjects, setAllProjects] = useState<Project[]>([])
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
+  const [allProjectMarkers, setAllProjectMarkers] = useState<ProjectMarker[]>([])
+  const [selectedAction, setSelectedAction] = useState<ProjectMarkerAction>('ADD')
+  const [planMarkerDialog, setPlanMarkerDialog] = useState<{ x: number; y: number } | null>(null)
+
+  const activeProject = allProjects.find(p => p.id === activeProjectId) ?? null
+  const projectMarkersForLevel = allProjectMarkers.filter(pm => pm.level_id === activeLevelId)
+
+  // Load projects on mount; activate project from URL ?project=id
+  useEffect(() => {
+    projectApi.list().then(setAllProjects).catch(console.error)
+    const urlProject = new URLSearchParams(window.location.search).get('project')
+    if (urlProject) {
+      setActiveProjectId(urlProject)
+      if (mode !== 'plan') setMode('plan')
+    }
+  }, []) // eslint-disable-line
+
+  // When active project changes, load its markers
+  useEffect(() => {
+    if (!activeProjectId) { setAllProjectMarkers([]); return }
+    projectApi.listMarkers(activeProjectId).then(setAllProjectMarkers).catch(console.error)
+  }, [activeProjectId]) // eslint-disable-line
+
+  // When entering plan mode without an active project, fall back to select
+  useEffect(() => {
+    if (mode === 'plan' && !activeProjectId) setMode('select')
+  }, [mode, activeProjectId])
 
   // Keep panel fields in sync with the active level's config
   useEffect(() => {
@@ -524,7 +587,30 @@ function App({ initialState }: { initialState: HomeMapState }) {
     api.deleteZone(activeLevelId, id).catch(() => setSaveError('Delete failed'))
   }, [activeLevelId, allZones])
 
-  // Save marker/room moves on mouse-up
+  // Project marker mutations
+  const handleProjectMarkerPlace = useCallback((x: number, y: number) => {
+    setPlanMarkerDialog({ x, y })
+    setMode('select')
+  }, [])
+
+  const handleProjectMarkerMove = useCallback((id: string, x: number, y: number) => {
+    setAllProjectMarkers(prev => prev.map(pm => pm.id !== id ? pm : { ...pm, x_coordinate: x, y_coordinate: y }))
+  }, [])
+
+  const handleProjectMarkerSaveMove = useCallback(async (id: string, x: number, y: number) => {
+    const pm = allProjectMarkers.find(m => m.id === id)
+    if (!pm) return
+    try {
+      await projectApi.updateMarker(pm.id, pm.label, pm.category, pm.action, x, y, pm.notes)
+    } catch { setSaveError('Save failed') }
+  }, [allProjectMarkers])
+
+  const handleProjectMarkerDelete = useCallback((id: string) => {
+    setAllProjectMarkers(prev => prev.filter(pm => pm.id !== id))
+    projectApi.deleteMarker(id).catch(() => setSaveError('Delete failed'))
+  }, [])
+
+  // Save marker/room/project-marker moves on mouse-up
   useEffect(() => {
     const up = (_e: MouseEvent) => {
       if (!activeLevelId) return
@@ -539,10 +625,14 @@ function App({ initialState }: { initialState: HomeMapState }) {
           api.updateRoom(activeLevelId, room.id, room.name, room.x_coordinate, room.y_coordinate).catch(() => setSaveError('Save failed'))
         }
       }
+      if (sel.kind === 'project_marker' && sel.projectMarkerId) {
+        const pm = allProjectMarkers.find(m => m.id === sel.projectMarkerId)
+        if (pm) handleProjectMarkerSaveMove(pm.id, pm.x_coordinate, pm.y_coordinate)
+      }
     }
     window.addEventListener('mouseup', up)
     return () => window.removeEventListener('mouseup', up)
-  }, [activeLevelId, selection, allMarkers, allRooms, handleMarkerSaveMove])
+  }, [activeLevelId, selection, allMarkers, allRooms, allProjectMarkers, handleMarkerSaveMove, handleProjectMarkerSaveMove])
 
   // Undo/redo
   function undo() {
@@ -661,10 +751,47 @@ function App({ initialState }: { initialState: HomeMapState }) {
             {label.split(' (')[0]}
           </button>
         ))}
+        {activeProject && (
+          <button
+            onClick={() => setMode(mode === 'plan' ? 'select' : 'plan')}
+            title={`Plan Mode — ${activeProject.name}`}
+            style={btnStyle(mode === 'plan' ? 'tool-active' : 'tool')}
+          >
+            Plan
+          </button>
+        )}
 
         {mode === 'marker' && (
           <>
             <div style={{ width: 1, height: 24, background: PALETTE.border, margin: '0 4px' }} />
+            <span style={{ fontFamily: 'sans-serif', fontSize: 11, color: '#999' }}>TYPE</span>
+            <select
+              value={selectedCategory}
+              onChange={e => setSelectedCategory(e.target.value as MarkerCategory)}
+              style={{ fontSize: 12, padding: '0.2rem 0.4rem', border: `1px solid ${PALETTE.border}`, borderRadius: 4, fontFamily: 'sans-serif' }}
+            >
+              {(Object.keys(MARKER_CATEGORY_LABELS) as MarkerCategory[]).map(c => (
+                <option key={c} value={c}>{MARKER_CATEGORY_LABELS[c]}</option>
+              ))}
+            </select>
+          </>
+        )}
+
+        {mode === 'plan' && (
+          <>
+            <div style={{ width: 1, height: 24, background: PALETTE.border, margin: '0 4px' }} />
+            <span style={{ fontFamily: 'sans-serif', fontSize: 11, color: '#999' }}>ACTION</span>
+            <select
+              value={selectedAction}
+              onChange={e => setSelectedAction(e.target.value as ProjectMarkerAction)}
+              style={{ fontSize: 12, padding: '0.2rem 0.4rem', border: `1px solid ${PALETTE.border}`, borderRadius: 4, fontFamily: 'sans-serif' }}
+            >
+              {(['ADD', 'MODIFY', 'REMOVE'] as ProjectMarkerAction[]).map(a => (
+                <option key={a} value={a} style={{ color: PROJECT_MARKER_ACTION_COLOURS[a] }}>
+                  {PROJECT_MARKER_ACTION_LABELS[a]}
+                </option>
+              ))}
+            </select>
             <span style={{ fontFamily: 'sans-serif', fontSize: 11, color: '#999' }}>TYPE</span>
             <select
               value={selectedCategory}
@@ -730,6 +857,36 @@ function App({ initialState }: { initialState: HomeMapState }) {
         {saveError && <span style={{ color: '#dc2626', fontSize: 12, fontFamily: 'sans-serif' }}>{saveError}</span>}
       </div>
 
+      {/* Project banner */}
+      {activeProject && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '0 1rem', height: 32, flexShrink: 0,
+          background: PROJECT_STATUS_BG[activeProject.status],
+          borderBottom: `1px solid ${PROJECT_STATUS_COLOURS[activeProject.status]}33`,
+          fontFamily: 'sans-serif', fontSize: 12,
+        }}>
+          <span style={{ color: PROJECT_STATUS_COLOURS[activeProject.status], fontWeight: 600 }}>
+            {PROJECT_STATUS_LABELS[activeProject.status]}
+          </span>
+          <span style={{ color: PALETTE.text, fontWeight: 500 }}>{activeProject.name}</span>
+          <span style={{ color: '#aaa' }}>— planning overlay active</span>
+          <span style={{ flex: 1 }} />
+          <a
+            href={`/projects/${activeProject.id}`}
+            style={{ color: PALETTE.sage, fontSize: 11, textDecoration: 'none' }}
+          >
+            Open Details ↗
+          </a>
+          <button
+            onClick={() => { setActiveProjectId(null); setMode('select') }}
+            style={{ ...btnStyle('ghost'), padding: '0.1rem 0.5rem', fontSize: 11 }}
+          >
+            Deactivate
+          </button>
+        </div>
+      )}
+
       {/* Body */}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         {/* Levels Panel */}
@@ -781,6 +938,41 @@ function App({ initialState }: { initialState: HomeMapState }) {
               </>
             )}
           </div>
+
+          {/* Projects panel */}
+          <div style={{ borderTop: `2px solid ${PALETTE.border}`, flexShrink: 0 }}>
+            <div style={{ padding: '0.5rem 0.75rem 0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 11, fontFamily: 'sans-serif', color: '#999', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Projects</span>
+              <a href="/projects" style={{ fontSize: 10, color: PALETTE.sage, textDecoration: 'none', fontFamily: 'sans-serif' }}>Manage ↗</a>
+            </div>
+            <div style={{ padding: '0 0.5rem 0.5rem', overflowY: 'auto', maxHeight: 180 }}>
+              {allProjects.length === 0 && (
+                <p style={{ fontFamily: 'sans-serif', fontSize: 11, color: '#bbb', padding: '0.25rem 0.25rem 0' }}>
+                  No projects yet.
+                </p>
+              )}
+              {allProjects.map(p => (
+                <div
+                  key={p.id}
+                  style={{
+                    marginBottom: 3, padding: '0.35rem 0.5rem', borderRadius: 5, cursor: 'pointer',
+                    border: `1px solid ${p.id === activeProjectId ? PROJECT_STATUS_COLOURS[p.status] : PALETTE.border}`,
+                    background: p.id === activeProjectId ? PROJECT_STATUS_BG[p.status] : 'transparent',
+                  }}
+                  onClick={() => {
+                    if (activeProjectId === p.id) {
+                      setActiveProjectId(null); setMode('select')
+                    } else {
+                      setActiveProjectId(p.id); setMode('plan')
+                    }
+                  }}
+                >
+                  <div style={{ fontFamily: 'sans-serif', fontSize: 12, fontWeight: 500, color: PALETTE.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</div>
+                  <div style={{ fontFamily: 'sans-serif', fontSize: 10, color: PROJECT_STATUS_COLOURS[p.status], marginTop: 1 }}>{PROJECT_STATUS_LABELS[p.status]}</div>
+                </div>
+              ))}
+            </div>
+          </div>
         </aside>
 
         {/* Canvas */}
@@ -792,9 +984,11 @@ function App({ initialState }: { initialState: HomeMapState }) {
               rooms={rooms}
               zones={zones}
               ghostLevels={ghostLevels}
+              projectMarkers={projectMarkersForLevel}
               mode={mode}
               selectedCategory={selectedCategory}
               selectedZoneType={selectedZoneType}
+              selectedAction={selectedAction}
               mapConfig={activeLevelId ? (mapConfigs[activeLevelId] ?? null) : null}
               gridUnit={gridUnit}
               circuitOverlayIds={circuitOverlayIds.length > 0 ? circuitOverlayIds : undefined}
@@ -808,6 +1002,9 @@ function App({ initialState }: { initialState: HomeMapState }) {
               onRoomDelete={handleRoomDelete}
               onZoneCreate={handleZoneCreate}
               onZoneDelete={handleZoneDelete}
+              onProjectMarkerPlace={handleProjectMarkerPlace}
+              onProjectMarkerMove={handleProjectMarkerMove}
+              onProjectMarkerDelete={handleProjectMarkerDelete}
               selection={selection}
               onSelectionChange={setSelection}
             />
@@ -831,6 +1028,7 @@ function App({ initialState }: { initialState: HomeMapState }) {
             {mode === 'zone' && `Click to place zone vertices · Double-click to finish (≥3 pts) · Esc to cancel`}
             {mode === 'room' && 'Click to place a room label'}
             {mode === 'marker' && `Click to place ${MARKER_CATEGORY_LABELS[selectedCategory]} marker`}
+            {mode === 'plan' && `Click to place ${PROJECT_MARKER_ACTION_LABELS[selectedAction]} ${MARKER_CATEGORY_LABELS[selectedCategory]} planning marker`}
           </div>
 
           {/* Circuit overlay panel */}
@@ -1079,6 +1277,19 @@ function App({ initialState }: { initialState: HomeMapState }) {
                 onDelete={() => { handleZoneDelete(selectedZone.id); setSelection({ kind: 'none' }) }}
               />
             )}
+            {selection.kind === 'project_marker' && selection.projectMarkerId && (() => {
+              const pm = allProjectMarkers.find(m => m.id === selection.projectMarkerId)
+              return pm ? (
+                <ProjectMarkerProps
+                  marker={pm}
+                  onUpdate={async (label, category, action, notes) => {
+                    const updated = await projectApi.updateMarker(pm.id, label, category, action, pm.x_coordinate, pm.y_coordinate, notes)
+                    setAllProjectMarkers(ms => ms.map(m => m.id === updated.id ? updated : m))
+                  }}
+                  onDelete={() => { handleProjectMarkerDelete(pm.id); setSelection({ kind: 'none' }) }}
+                />
+              ) : null
+            })()}
           </div>
         </aside>
       </div>
@@ -1170,6 +1381,28 @@ function App({ initialState }: { initialState: HomeMapState }) {
             setAllZones(prev => [...prev, z])
           }}
           onCancel={() => setZoneDialog(null)}
+        />
+      )}
+      {planMarkerDialog && activeLevelId && activeProjectId && (
+        <Dialog
+          title="Add Planning Marker"
+          fields={[
+            { label: 'Label', key: 'label', value: MARKER_CATEGORY_LABELS[selectedCategory] },
+            { label: 'Notes', key: 'notes', value: '' },
+          ]}
+          onConfirm={async vals => {
+            const d = planMarkerDialog
+            setPlanMarkerDialog(null)
+            const pm = await projectApi.createMarker(
+              activeProjectId, activeLevelId,
+              vals.label || MARKER_CATEGORY_LABELS[selectedCategory],
+              selectedCategory, selectedAction,
+              d.x, d.y, vals.notes,
+            )
+            setAllProjectMarkers(prev => [...prev, pm])
+            setMode('plan')
+          }}
+          onCancel={() => { setPlanMarkerDialog(null); setMode('plan') }}
         />
       )}
     </div>
@@ -1400,6 +1633,54 @@ function ZoneProps({ zone, onUpdate, onDelete }: {
       </select>
       <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
         <button onClick={() => onUpdate(name, type)} style={btnStyle('primary')}>Save</button>
+        <button onClick={onDelete} style={btnStyle('danger')}>Delete</button>
+      </div>
+    </div>
+  )
+}
+
+function ProjectMarkerProps({ marker, onUpdate, onDelete }: {
+  marker: ProjectMarker
+  onUpdate: (label: string, category: MarkerCategory, action: ProjectMarkerAction, notes: string) => void
+  onDelete: () => void
+}) {
+  const [label, setLabel] = useState(marker.label)
+  const [category, setCategory] = useState<MarkerCategory>(marker.category)
+  const [action, setAction] = useState<ProjectMarkerAction>(marker.action)
+  const [notes, setNotes] = useState(marker.notes)
+  useEffect(() => {
+    setLabel(marker.label); setCategory(marker.category); setAction(marker.action); setNotes(marker.notes)
+  }, [marker.id])
+
+  const actionColour = PROJECT_MARKER_ACTION_COLOURS[action]
+  return (
+    <div style={{ fontFamily: 'sans-serif', fontSize: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+        <div style={{ width: 12, height: 12, border: `2px dashed ${actionColour}`, borderRadius: 2 }} />
+        <span style={{ fontWeight: 600, color: PALETTE.text }}>Planning Marker</span>
+      </div>
+      <div style={{ padding: '4px 6px', borderRadius: 4, background: PROJECT_STATUS_BG['PLANNING'], fontSize: 11, color: actionColour, fontWeight: 600, marginBottom: 8, fontFamily: 'sans-serif' }}>
+        {PROJECT_MARKER_ACTION_LABELS[action]} intent
+      </div>
+      <PropLabel>Label</PropLabel>
+      <input value={label} onChange={e => setLabel(e.target.value)} style={inputStyle} />
+      <PropLabel>Category</PropLabel>
+      <select value={category} onChange={e => setCategory(e.target.value as MarkerCategory)} style={inputStyle}>
+        {(Object.keys(MARKER_CATEGORY_LABELS) as MarkerCategory[]).map(c => (
+          <option key={c} value={c}>{MARKER_CATEGORY_LABELS[c]}</option>
+        ))}
+      </select>
+      <PropLabel>Action</PropLabel>
+      <select value={action} onChange={e => setAction(e.target.value as ProjectMarkerAction)} style={{ ...inputStyle, color: actionColour }}>
+        {(['ADD', 'MODIFY', 'REMOVE'] as ProjectMarkerAction[]).map(a => (
+          <option key={a} value={a} style={{ color: PROJECT_MARKER_ACTION_COLOURS[a] }}>{PROJECT_MARKER_ACTION_LABELS[a]}</option>
+        ))}
+      </select>
+      <PropLabel>Notes</PropLabel>
+      <textarea value={notes} onChange={e => setNotes(e.target.value)} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
+      <PropRow label="Position" value={`${marker.x_coordinate.toFixed(1)}%, ${marker.y_coordinate.toFixed(1)}%`} />
+      <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+        <button onClick={() => onUpdate(label, category, action, notes)} style={btnStyle('primary')}>Save</button>
         <button onClick={onDelete} style={btnStyle('danger')}>Delete</button>
       </div>
     </div>

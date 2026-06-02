@@ -277,3 +277,131 @@ type CircuitPeerGroup struct {
 type MarkerCircuitPeers struct {
 	Circuits []CircuitPeerGroup `json:"circuits"`
 }
+
+// ─── Project types ────────────────────────────────────────────────────────────
+
+type ProjectStatus string
+
+const (
+	ProjectPlanning ProjectStatus = "PLANNING"
+	ProjectActive   ProjectStatus = "ACTIVE"
+	ProjectOnHold   ProjectStatus = "ON_HOLD"
+	ProjectDone     ProjectStatus = "DONE"
+)
+
+type ProjectMarkerAction string
+
+const (
+	ProjectMarkerAdd    ProjectMarkerAction = "ADD"
+	ProjectMarkerModify ProjectMarkerAction = "MODIFY"
+	ProjectMarkerRemove ProjectMarkerAction = "REMOVE"
+)
+
+type Project struct {
+	ID                 uuid.UUID     `json:"id"`
+	Name               string        `json:"name"`
+	Status             ProjectStatus `json:"status"`
+	Description        string        `json:"description"`
+	EstimatedCostCents int           `json:"estimated_cost_cents"`
+	ActualCostCents    int           `json:"actual_cost_cents"`
+	EstimatedHours     float64       `json:"estimated_hours"`
+	ActualHours        float64       `json:"actual_hours"`
+	StartDate          string        `json:"start_date"`
+	TargetDate         string        `json:"target_date"`
+	CreatedAt          time.Time     `json:"created_at"`
+	UpdatedAt          time.Time     `json:"updated_at"`
+}
+
+type ProjectMaterial struct {
+	ID            uuid.UUID `json:"id"`
+	ProjectID     uuid.UUID `json:"project_id"`
+	Name          string    `json:"name"`
+	Quantity      float64   `json:"quantity"`
+	Unit          string    `json:"unit"`
+	UnitCostCents int       `json:"unit_cost_cents"`
+	PurchaseURL   string    `json:"purchase_url"`
+	Notes         string    `json:"notes"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type ProjectLink struct {
+	ID        uuid.UUID `json:"id"`
+	ProjectID uuid.UUID `json:"project_id"`
+	Label     string    `json:"label"`
+	URL       string    `json:"url"`
+	LinkType  string    `json:"link_type"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ProjectMarker struct {
+	ID          uuid.UUID           `json:"id"`
+	ProjectID   uuid.UUID           `json:"project_id"`
+	LevelID     uuid.UUID           `json:"level_id"`
+	Label       string              `json:"label"`
+	Category    MarkerCategory      `json:"category"`
+	Action      ProjectMarkerAction `json:"action"`
+	XCoordinate float64             `json:"x_coordinate"`
+	YCoordinate float64             `json:"y_coordinate"`
+	Notes       string              `json:"notes"`
+	UpdatedAt   time.Time           `json:"updated_at"`
+}
+
+type CreateProjectRequest struct {
+	Name               string        `json:"name"`
+	Status             ProjectStatus `json:"status"`
+	Description        string        `json:"description"`
+	EstimatedCostCents int           `json:"estimated_cost_cents"`
+	EstimatedHours     float64       `json:"estimated_hours"`
+	StartDate          string        `json:"start_date"`
+	TargetDate         string        `json:"target_date"`
+}
+
+type UpdateProjectRequest struct {
+	Name               string        `json:"name"`
+	Status             ProjectStatus `json:"status"`
+	Description        string        `json:"description"`
+	EstimatedCostCents int           `json:"estimated_cost_cents"`
+	ActualCostCents    int           `json:"actual_cost_cents"`
+	EstimatedHours     float64       `json:"estimated_hours"`
+	ActualHours        float64       `json:"actual_hours"`
+	StartDate          string        `json:"start_date"`
+	TargetDate         string        `json:"target_date"`
+}
+
+type CreateProjectMaterialRequest struct {
+	Name          string  `json:"name"`
+	Quantity      float64 `json:"quantity"`
+	Unit          string  `json:"unit"`
+	UnitCostCents int     `json:"unit_cost_cents"`
+	PurchaseURL   string  `json:"purchase_url"`
+	Notes         string  `json:"notes"`
+}
+
+type UpdateProjectMaterialRequest = CreateProjectMaterialRequest
+
+type CreateProjectLinkRequest struct {
+	Label    string `json:"label"`
+	URL      string `json:"url"`
+	LinkType string `json:"link_type"`
+}
+
+type UpdateProjectLinkRequest = CreateProjectLinkRequest
+
+type CreateProjectMarkerRequest struct {
+	LevelID     string              `json:"level_id"`
+	Label       string              `json:"label"`
+	Category    MarkerCategory      `json:"category"`
+	Action      ProjectMarkerAction `json:"action"`
+	XCoordinate float64             `json:"x_coordinate"`
+	YCoordinate float64             `json:"y_coordinate"`
+	Notes       string              `json:"notes"`
+}
+
+type UpdateProjectMarkerRequest struct {
+	Label       string              `json:"label"`
+	Category    MarkerCategory      `json:"category"`
+	Action      ProjectMarkerAction `json:"action"`
+	XCoordinate float64             `json:"x_coordinate"`
+	YCoordinate float64             `json:"y_coordinate"`
+	Notes       string              `json:"notes"`
+}

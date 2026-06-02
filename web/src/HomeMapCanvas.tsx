@@ -1,16 +1,17 @@
 import { useEffect, useRef, useCallback } from 'react'
-import type { WallSegment, AssetMarker, Room, Zone, Point, MarkerCategory, ZoneType, MapConfig, GridUnit } from './types'
-import { PALETTE, MARKER_CATEGORY_COLOURS, MARKER_CATEGORY_ABBREV, ZONE_TYPE_COLOURS, ZONE_TYPE_LABELS, GRID_UNIT_MAP, newId } from './types'
+import type { WallSegment, AssetMarker, Room, Zone, Point, MarkerCategory, ZoneType, MapConfig, GridUnit, ProjectMarker, ProjectMarkerAction } from './types'
+import { PALETTE, MARKER_CATEGORY_COLOURS, MARKER_CATEGORY_ABBREV, ZONE_TYPE_COLOURS, ZONE_TYPE_LABELS, GRID_UNIT_MAP, PROJECT_MARKER_ACTION_COLOURS, newId } from './types'
 
-export type EditMode = 'select' | 'draw' | 'room' | 'marker' | 'zone'
+export type EditMode = 'select' | 'draw' | 'room' | 'marker' | 'zone' | 'plan'
 
 export interface Selection {
-  kind: 'none' | 'vertex' | 'wall' | 'marker' | 'room' | 'zone'
+  kind: 'none' | 'vertex' | 'wall' | 'marker' | 'room' | 'zone' | 'project_marker'
   wallId?: string
   pointIndex?: number
   markerId?: string
   roomId?: string
   zoneId?: string
+  projectMarkerId?: string
 }
 
 export interface GhostLevel {
@@ -26,9 +27,11 @@ interface Props {
   rooms: Room[]
   zones: Zone[]
   ghostLevels: GhostLevel[]
+  projectMarkers?: ProjectMarker[]
   mode: EditMode
   selectedCategory: MarkerCategory
   selectedZoneType: ZoneType
+  selectedAction?: ProjectMarkerAction
   mapConfig: MapConfig | null
   gridUnit: GridUnit
   circuitOverlayIds?: string[]
@@ -42,6 +45,9 @@ interface Props {
   onRoomDelete: (id: string) => void
   onZoneCreate: (points: Point[], type: ZoneType, name: string) => void
   onZoneDelete: (id: string) => void
+  onProjectMarkerPlace?: (x: number, y: number) => void
+  onProjectMarkerMove?: (id: string, x: number, y: number) => void
+  onProjectMarkerDelete?: (id: string) => void
   selection: Selection
   onSelectionChange: (s: Selection) => void
 }
@@ -137,11 +143,12 @@ function drawWalls(ctx: CanvasRenderingContext2D, walls: WallSegment[], W: numbe
 }
 
 export function HomeMapCanvas({
-  walls, markers, rooms, zones, ghostLevels, mode, selectedCategory, selectedZoneType, mapConfig, gridUnit,
+  walls, markers, rooms, zones, ghostLevels, projectMarkers, mode, selectedCategory, selectedZoneType, selectedAction, mapConfig, gridUnit,
   circuitOverlayIds, circuitPanelMarkerId,
   onWallsChange, onMarkerPlace, onMarkerMove, onMarkerDelete,
   onRoomPlace, onRoomMove, onRoomDelete,
   onZoneCreate, onZoneDelete,
+  onProjectMarkerPlace, onProjectMarkerMove, onProjectMarkerDelete,
   selection, onSelectionChange,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -152,10 +159,12 @@ export function HomeMapCanvas({
   const roomsRef = useRef(rooms)
   const zonesRef = useRef(zones)
   const ghostRef = useRef(ghostLevels)
+  const projectMarkersRef = useRef(projectMarkers ?? [])
   const modeRef = useRef(mode)
   const selRef = useRef(selection)
   const catRef = useRef(selectedCategory)
   const zoneTypeRef = useRef(selectedZoneType)
+  const actionRef = useRef(selectedAction ?? 'ADD' as ProjectMarkerAction)
   const mapConfigRef = useRef(mapConfig)
   const gridUnitRef = useRef(gridUnit)
   const circuitOverlayIdsRef = useRef<string[]>([])
@@ -165,10 +174,12 @@ export function HomeMapCanvas({
   roomsRef.current = rooms
   zonesRef.current = zones
   ghostRef.current = ghostLevels
+  projectMarkersRef.current = projectMarkers ?? []
   modeRef.current = mode
   selRef.current = selection
   catRef.current = selectedCategory
   zoneTypeRef.current = selectedZoneType
+  actionRef.current = selectedAction ?? 'ADD'
   mapConfigRef.current = mapConfig
   gridUnitRef.current = gridUnit
   circuitOverlayIdsRef.current = circuitOverlayIds ?? []
@@ -183,7 +194,7 @@ export function HomeMapCanvas({
   // Mutable drag state
   const drag = useRef({
     active: false,
-    kind: null as 'vertex' | 'marker' | 'room' | null,
+    kind: null as 'vertex' | 'marker' | 'room' | 'project_marker' | null,
     wallId: null as string | null,
     pointIdx: null as number | null,
     itemId: null as string | null,
@@ -399,6 +410,46 @@ export function HomeMapCanvas({
       ctx.fillText(marker.label, mx, my + MARKER_HALF + 13)
     })
 
+    // Project planning markers (drawn on top of regular markers)
+    const pms = projectMarkersRef.current
+    pms.forEach(pm => {
+      const mx = toPx(pm.x_coordinate, W), my = toPx(pm.y_coordinate, H)
+      const isSel = sel.kind === 'project_marker' && sel.projectMarkerId === pm.id
+      const colour = MARKER_CATEGORY_COLOURS[pm.category] ?? PALETTE.terracotta
+      const abbrev = MARKER_CATEGORY_ABBREV[pm.category] ?? '?'
+      const actionColour = PROJECT_MARKER_ACTION_COLOURS[pm.action] ?? PALETTE.sage
+
+      if (isSel) {
+        ctx.strokeStyle = actionColour
+        ctx.lineWidth = 2.5
+        roundRect(ctx, mx - MARKER_HALF - 5, my - MARKER_HALF - 5, (MARKER_HALF + 5) * 2, (MARKER_HALF + 5) * 2, 3)
+        ctx.stroke()
+      }
+
+      // Semi-transparent fill to distinguish from real markers
+      roundRect(ctx, mx - MARKER_HALF, my - MARKER_HALF, MARKER_HALF * 2, MARKER_HALF * 2, 3)
+      ctx.fillStyle = colour + 'bb'
+      ctx.fill()
+
+      // Dashed action-coloured border
+      ctx.setLineDash([3, 2])
+      ctx.strokeStyle = actionColour
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.setLineDash([])
+
+      ctx.fillStyle = '#fff'
+      ctx.font = 'bold 8px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText(abbrev, mx, my + 3)
+
+      // Action prefix below label
+      const actionPrefix = pm.action === 'ADD' ? '+' : pm.action === 'MODIFY' ? '~' : '×'
+      ctx.fillStyle = actionColour
+      ctx.font = FONT_LABEL
+      ctx.fillText(actionPrefix + ' ' + pm.label, mx, my + MARKER_HALF + 13)
+    })
+
     // Circuit overlay: wiring lines + amber glow rings
     // Panel may be on a ghost level (different floor) — search active then ghost markers
     const overlayIds = circuitOverlayIdsRef.current
@@ -560,7 +611,7 @@ export function HomeMapCanvas({
     return () => obs.disconnect()
   }, [draw])
 
-  useEffect(() => { draw() }, [draw, walls, markers, rooms, zones, ghostLevels, selection, mode, selectedZoneType, mapConfig, gridUnit, circuitOverlayIds, circuitPanelMarkerId])
+  useEffect(() => { draw() }, [draw, walls, markers, rooms, zones, ghostLevels, projectMarkers, selection, mode, selectedZoneType, mapConfig, gridUnit, circuitOverlayIds, circuitPanelMarkerId])
 
   // --- Hit testing ---
 
@@ -642,6 +693,15 @@ export function HomeMapCanvas({
     return null
   }
 
+  function hitProjectMarker(px: number, py: number, W: number, H: number): string | null {
+    const h = MARKER_HALF + 4
+    for (const pm of projectMarkersRef.current) {
+      if (Math.abs(px - toPx(pm.x_coordinate, W)) <= h && Math.abs(py - toPx(pm.y_coordinate, H)) <= h)
+        return pm.id
+    }
+    return null
+  }
+
   // --- Zoom/pan handlers ---
 
   const handleWheel = useCallback((e: WheelEvent) => {
@@ -697,6 +757,8 @@ export function HomeMapCanvas({
         onMarkerMove(dg.itemId, pctX, pctY)
       } else if (dg.kind === 'room' && dg.itemId) {
         onRoomMove(dg.itemId, pctX, pctY)
+      } else if (dg.kind === 'project_marker' && dg.itemId) {
+        onProjectMarkerMove?.(dg.itemId, pctX, pctY)
       }
       draw()
       return
@@ -726,6 +788,12 @@ export function HomeMapCanvas({
     if (v) {
       onSelectionChange({ kind: 'vertex', ...v })
       drag.current = { active: true, kind: 'vertex', wallId: v.wallId, pointIdx: v.pointIndex, itemId: null }
+      return
+    }
+    const pmid = hitProjectMarker(px, py, W, H)
+    if (pmid) {
+      onSelectionChange({ kind: 'project_marker', projectMarkerId: pmid })
+      drag.current = { active: true, kind: 'project_marker', wallId: null, pointIdx: null, itemId: pmid }
       return
     }
     const mid = hitMarker(px, py, W, H)
@@ -776,8 +844,10 @@ export function HomeMapCanvas({
       onMarkerPlace(pctX, pctY)
     } else if (modeRef.current === 'room') {
       onRoomPlace(pctX, pctY)
+    } else if (modeRef.current === 'plan') {
+      onProjectMarkerPlace?.(pctX, pctY)
     }
-  }, [onMarkerPlace, onRoomPlace, draw])
+  }, [onMarkerPlace, onRoomPlace, onProjectMarkerPlace, draw])
 
   const handleDoubleClick = useCallback(() => {
     if (panning.current.active) return
@@ -855,6 +925,9 @@ export function HomeMapCanvas({
         } else if (sel.kind === 'zone' && sel.zoneId) {
           onZoneDelete(sel.zoneId)
           onSelectionChange({ kind: 'none' })
+        } else if (sel.kind === 'project_marker' && sel.projectMarkerId) {
+          onProjectMarkerDelete?.(sel.projectMarkerId)
+          onSelectionChange({ kind: 'none' })
         }
       }
     }
@@ -872,13 +945,13 @@ export function HomeMapCanvas({
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keyup', onKeyUp)
     }
-  }, [onWallsChange, onMarkerDelete, onRoomDelete, onZoneDelete, onSelectionChange, draw])
+  }, [onWallsChange, onMarkerDelete, onRoomDelete, onZoneDelete, onProjectMarkerDelete, onSelectionChange, draw])
 
   const isPanMode = mode === 'select' && spaceHeld.current
   const cursor = isPanMode
     ? (panning.current.active ? 'grabbing' : 'grab')
     : mode === 'draw' || mode === 'zone' ? 'crosshair'
-    : mode === 'marker' || mode === 'room' ? 'copy'
+    : mode === 'marker' || mode === 'room' || mode === 'plan' ? 'copy'
     : 'default'
 
   return (

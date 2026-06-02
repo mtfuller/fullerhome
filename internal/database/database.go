@@ -124,6 +124,53 @@ func Migrate(db *DB) error {
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`)
 
+	// projects and related tables
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS projects (
+		id                   TEXT PRIMARY KEY,
+		name                 TEXT NOT NULL,
+		status               TEXT NOT NULL DEFAULT 'PLANNING',
+		description          TEXT NOT NULL DEFAULT '',
+		estimated_cost_cents INTEGER NOT NULL DEFAULT 0,
+		actual_cost_cents    INTEGER NOT NULL DEFAULT 0,
+		estimated_hours      REAL NOT NULL DEFAULT 0,
+		actual_hours         REAL NOT NULL DEFAULT 0,
+		start_date           TEXT NOT NULL DEFAULT '',
+		target_date          TEXT NOT NULL DEFAULT '',
+		created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`)
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS project_materials (
+		id              TEXT PRIMARY KEY,
+		project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		name            TEXT NOT NULL,
+		quantity        REAL NOT NULL DEFAULT 1,
+		unit            TEXT NOT NULL DEFAULT 'each',
+		unit_cost_cents INTEGER NOT NULL DEFAULT 0,
+		purchase_url    TEXT NOT NULL DEFAULT '',
+		notes           TEXT NOT NULL DEFAULT '',
+		updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`)
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS project_links (
+		id         TEXT PRIMARY KEY,
+		project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		label      TEXT NOT NULL,
+		url        TEXT NOT NULL,
+		link_type  TEXT NOT NULL DEFAULT 'REFERENCE',
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`)
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS project_markers (
+		id           TEXT PRIMARY KEY,
+		project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		level_id     TEXT NOT NULL REFERENCES spatial_levels(id) ON DELETE CASCADE,
+		label        TEXT NOT NULL,
+		category     TEXT NOT NULL,
+		action       TEXT NOT NULL DEFAULT 'ADD',
+		x_coordinate REAL NOT NULL DEFAULT 0,
+		y_coordinate REAL NOT NULL DEFAULT 0,
+		notes        TEXT NOT NULL DEFAULT '',
+		updated_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`)
+
 	return nil
 }
 
