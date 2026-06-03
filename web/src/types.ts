@@ -285,6 +285,7 @@ export const PROJECT_MARKER_ACTION_COLOURS: Record<ProjectMarkerAction, string> 
 
 export interface Project {
   id: string
+  level_id: string
   name: string
   status: ProjectStatus
   description: string

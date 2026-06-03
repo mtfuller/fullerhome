@@ -127,6 +127,7 @@ func Migrate(db *DB) error {
 	// projects and related tables
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS projects (
 		id                   TEXT PRIMARY KEY,
+		level_id             TEXT NOT NULL DEFAULT '',
 		name                 TEXT NOT NULL,
 		status               TEXT NOT NULL DEFAULT 'PLANNING',
 		description          TEXT NOT NULL DEFAULT '',
@@ -139,6 +140,8 @@ func Migrate(db *DB) error {
 		created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`)
+	// migrate: add level_id to existing projects tables (no-op on new DBs)
+	_, _ = db.Exec(`ALTER TABLE projects ADD COLUMN level_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS project_materials (
 		id              TEXT PRIMARY KEY,
 		project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

@@ -299,6 +299,7 @@ const (
 
 type Project struct {
 	ID                 uuid.UUID     `json:"id"`
+	LevelID            string        `json:"level_id"`
 	Name               string        `json:"name"`
 	Status             ProjectStatus `json:"status"`
 	Description        string        `json:"description"`
@@ -347,6 +348,7 @@ type ProjectMarker struct {
 }
 
 type CreateProjectRequest struct {
+	LevelID            string        `json:"level_id"`
 	Name               string        `json:"name"`
 	Status             ProjectStatus `json:"status"`
 	Description        string        `json:"description"`
@@ -357,6 +359,7 @@ type CreateProjectRequest struct {
 }
 
 type UpdateProjectRequest struct {
+	LevelID            string        `json:"level_id"`
 	Name               string        `json:"name"`
 	Status             ProjectStatus `json:"status"`
 	Description        string        `json:"description"`
