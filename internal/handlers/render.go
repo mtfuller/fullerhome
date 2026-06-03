@@ -240,6 +240,10 @@ var projectsListTmpl = template.Must(template.New("projects-list").Funcs(project
         </select>
       </div>
       <div class="form-group">
+        <label>Home Map Level</label>
+        <select id="np-level"><option value="">— no level —</option></select>
+      </div>
+      <div class="form-group">
         <label>Description (optional)</label>
         <textarea id="np-desc" placeholder="Brief description of the project…"></textarea>
       </div>
@@ -251,6 +255,15 @@ var projectsListTmpl = template.Must(template.New("projects-list").Funcs(project
   </div>
 
   <script>
+    async function loadLevels() {
+      const r = await fetch('/api/v1/levels');
+      const levels = await r.json();
+      const sel = document.getElementById('np-level');
+      sel.innerHTML = '<option value="">— no level —</option>' +
+        levels.map(l => '<option value="' + l.id + '">' + l.name + '</option>').join('');
+    }
+    loadLevels();
+
     function openModal() {
       document.getElementById('new-project-modal').classList.add('open');
       document.getElementById('np-name').value = '';
@@ -262,11 +275,12 @@ var projectsListTmpl = template.Must(template.New("projects-list").Funcs(project
       const name = document.getElementById('np-name').value.trim();
       if (!name) { alert('Project name is required'); return; }
       const status = document.getElementById('np-status').value;
+      const level_id = document.getElementById('np-level').value;
       const description = document.getElementById('np-desc').value.trim();
       const r = await fetch('/api/v1/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, status, description }),
+        body: JSON.stringify({ name, status, description, level_id }),
       });
       const project = await r.json();
       window.location.href = '/projects/' + project.id;
@@ -413,6 +427,9 @@ var projectDetailTmpl = template.Must(template.New("project-detail").Parse(`<!DO
               <option value="DONE">Done</option>
             </select>
           </div>
+          <div class="form-group full"><label>Home Map Level</label>
+            <select id="f-level"><option value="">— no level —</option></select>
+          </div>
           <div class="form-group"><label>Start Date</label><input type="date" id="f-start" /></div>
           <div class="form-group"><label>Target Date</label><input type="date" id="f-target" /></div>
           <div class="form-group"><label>Estimated Cost (cents)</label><input type="number" id="f-est-cost" min="0" /></div>
@@ -532,6 +549,8 @@ var projectDetailTmpl = template.Must(template.New("project-detail").Parse(`<!DO
     function statusClass(s) { return 'status-badge status-' + s; }
     function linkTypeLabel(t) { return {PRODUCT:'Product',DOCUMENT:'Document',IMAGE:'Image',REFERENCE:'Reference'}[t]||t; }
 
+    let levels = [];
+
     // ── load project ─────────────────────────────────────────────────────────
     async function loadProject() {
       const r = await fetch('/api/v1/projects/' + PROJECT_ID);
@@ -541,18 +560,29 @@ var projectDetailTmpl = template.Must(template.New("project-detail").Parse(`<!DO
       renderCostSummary();
     }
 
+    async function loadLevels() {
+      const r = await fetch('/api/v1/levels');
+      levels = await r.json();
+      const sel = document.getElementById('f-level');
+      sel.innerHTML = '<option value="">— no level —</option>' +
+        levels.map(l => '<option value="' + l.id + '">' + l.name + '</option>').join('');
+      if (project) sel.value = project.level_id || '';
+    }
+
     function renderProjectHeader() {
       document.getElementById('project-name').textContent = project.name;
       const badge = document.getElementById('project-status-badge');
       badge.textContent = statusLabel(project.status);
       badge.className = statusClass(project.status);
-      document.getElementById('open-in-map-btn').href = '/home-map?project=' + PROJECT_ID;
+      const levelParam = project.level_id ? '&level=' + project.level_id : '';
+      document.getElementById('open-in-map-btn').href = '/home-map?project=' + PROJECT_ID + levelParam;
       document.title = project.name + ' — FullerHome';
     }
 
     function populateOverviewForm() {
       document.getElementById('f-name').value = project.name;
       document.getElementById('f-status').value = project.status;
+      document.getElementById('f-level').value = project.level_id || '';
       document.getElementById('f-start').value = project.start_date || '';
       document.getElementById('f-target').value = project.target_date || '';
       document.getElementById('f-est-cost').value = project.estimated_cost_cents || 0;
@@ -576,6 +606,7 @@ var projectDetailTmpl = template.Must(template.New("project-detail").Parse(`<!DO
 
     async function saveOverview() {
       const body = {
+        level_id: document.getElementById('f-level').value,
         name: document.getElementById('f-name').value,
         status: document.getElementById('f-status').value,
         description: document.getElementById('f-desc').value,
@@ -753,6 +784,7 @@ var projectDetailTmpl = template.Must(template.New("project-detail").Parse(`<!DO
     // ── init ──────────────────────────────────────────────────────────────────
     (async function() {
       await Promise.all([loadProject(), loadMaterials(), loadLinks()]);
+      await loadLevels();
     })();
   </script>
 </body>

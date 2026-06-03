@@ -71,6 +71,7 @@ func (h *ProjectHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	p := domain.Project{
 		ID:                 uuid.New(),
+		LevelID:            req.LevelID,
 		Name:               req.Name,
 		Status:             req.Status,
 		Description:        req.Description,
@@ -83,10 +84,10 @@ func (h *ProjectHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err := h.db.ExecContext(r.Context(), `
-		INSERT INTO projects (id, name, status, description, estimated_cost_cents, actual_cost_cents,
+		INSERT INTO projects (id, level_id, name, status, description, estimated_cost_cents, actual_cost_cents,
 		                      estimated_hours, actual_hours, start_date, target_date, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?)`,
-		p.ID.String(), p.Name, string(p.Status), p.Description,
+		VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?)`,
+		p.ID.String(), p.LevelID, p.Name, string(p.Status), p.Description,
 		p.EstimatedCostCents, p.EstimatedHours, p.StartDate, p.TargetDate,
 		p.CreatedAt, p.UpdatedAt,
 	)
@@ -126,10 +127,10 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	res, err := h.db.ExecContext(r.Context(), `
-		UPDATE projects SET name=?, status=?, description=?, estimated_cost_cents=?,
+		UPDATE projects SET level_id=?, name=?, status=?, description=?, estimated_cost_cents=?,
 		  actual_cost_cents=?, estimated_hours=?, actual_hours=?, start_date=?, target_date=?, updated_at=?
 		WHERE id=?`,
-		req.Name, string(req.Status), req.Description, req.EstimatedCostCents,
+		req.LevelID, req.Name, string(req.Status), req.Description, req.EstimatedCostCents,
 		req.ActualCostCents, req.EstimatedHours, req.ActualHours,
 		req.StartDate, req.TargetDate, now, projectID,
 	)
@@ -491,7 +492,7 @@ func (h *ProjectHandler) DeleteProjectMarker(w http.ResponseWriter, r *http.Requ
 
 func (h *ProjectHandler) listProjects(r *http.Request) ([]domain.Project, error) {
 	rows, err := h.db.QueryContext(r.Context(), `
-		SELECT id, name, status, description, estimated_cost_cents, actual_cost_cents,
+		SELECT id, level_id, name, status, description, estimated_cost_cents, actual_cost_cents,
 		       estimated_hours, actual_hours, start_date, target_date, created_at, updated_at
 		FROM projects ORDER BY created_at DESC`)
 	if err != nil {
@@ -503,7 +504,7 @@ func (h *ProjectHandler) listProjects(r *http.Request) ([]domain.Project, error)
 	for rows.Next() {
 		var p domain.Project
 		var id string
-		if err := rows.Scan(&id, &p.Name, &p.Status, &p.Description,
+		if err := rows.Scan(&id, &p.LevelID, &p.Name, &p.Status, &p.Description,
 			&p.EstimatedCostCents, &p.ActualCostCents,
 			&p.EstimatedHours, &p.ActualHours,
 			&p.StartDate, &p.TargetDate, &p.CreatedAt, &p.UpdatedAt); err != nil {
@@ -519,10 +520,10 @@ func (h *ProjectHandler) getProject(r *http.Request, projectID string) (domain.P
 	var p domain.Project
 	var id string
 	err := h.db.QueryRowContext(r.Context(), `
-		SELECT id, name, status, description, estimated_cost_cents, actual_cost_cents,
+		SELECT id, level_id, name, status, description, estimated_cost_cents, actual_cost_cents,
 		       estimated_hours, actual_hours, start_date, target_date, created_at, updated_at
 		FROM projects WHERE id=?`, projectID,
-	).Scan(&id, &p.Name, &p.Status, &p.Description,
+	).Scan(&id, &p.LevelID, &p.Name, &p.Status, &p.Description,
 		&p.EstimatedCostCents, &p.ActualCostCents,
 		&p.EstimatedHours, &p.ActualHours,
 		&p.StartDate, &p.TargetDate, &p.CreatedAt, &p.UpdatedAt)

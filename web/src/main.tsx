@@ -337,14 +337,24 @@ function App({ initialState }: { initialState: HomeMapState }) {
   const activeProject = allProjects.find(p => p.id === activeProjectId) ?? null
   const projectMarkersForLevel = allProjectMarkers.filter(pm => pm.level_id === activeLevelId)
 
-  // Load projects on mount; activate project from URL ?project=id
+  // Load projects on mount; activate project + level from URL ?project=id&level=id
   useEffect(() => {
-    projectApi.list().then(setAllProjects).catch(console.error)
-    const urlProject = new URLSearchParams(window.location.search).get('project')
+    const params = new URLSearchParams(window.location.search)
+    const urlProject = params.get('project')
+    const urlLevel = params.get('level')
+    if (urlLevel) setActiveLevelId(urlLevel)
     if (urlProject) {
       setActiveProjectId(urlProject)
-      if (mode !== 'plan') setMode('plan')
+      setMode('plan')
     }
+    projectApi.list().then(projects => {
+      setAllProjects(projects)
+      // if a project was set from URL but no explicit level param, switch to project's level
+      if (urlProject && !urlLevel) {
+        const proj = projects.find(p => p.id === urlProject)
+        if (proj?.level_id) setActiveLevelId(proj.level_id)
+      }
+    }).catch(console.error)
   }, []) // eslint-disable-line
 
   // When active project changes, load its markers
@@ -669,14 +679,17 @@ function App({ initialState }: { initialState: HomeMapState }) {
         if (e.key === 's') { e.preventDefault(); saveActiveLevel() }
       }
       if (e.key === 's') setMode('select')
-      if (e.key === 'd') setMode('draw')
-      if (e.key === 'r') setMode('room')
-      if (e.key === 'm') setMode('marker')
-      if (e.key === 'z' && !e.ctrlKey && !e.metaKey) setMode('zone')
+      // block base-edit shortcuts when a project overlay is active
+      if (!activeProjectId) {
+        if (e.key === 'd') setMode('draw')
+        if (e.key === 'r') setMode('room')
+        if (e.key === 'm') setMode('marker')
+        if (e.key === 'z' && !e.ctrlKey && !e.metaKey) setMode('zone')
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, []) // eslint-disable-line
+  }, [activeProjectId]) // eslint-disable-line
 
   const selectedMarker = selection.kind === 'marker' ? allMarkers.find(m => m.id === selection.markerId) ?? null : null
   const selectedRoom = selection.kind === 'room' ? allRooms.find(r => r.id === selection.roomId) ?? null : null
@@ -740,17 +753,15 @@ function App({ initialState }: { initialState: HomeMapState }) {
         flexShrink: 0, flexWrap: 'wrap',
       }}>
         <span style={{ fontFamily: 'sans-serif', fontSize: 11, color: '#999', marginRight: 4 }}>MODE</span>
-        {([
-          ['select', 'Select (S)'],
-          ['draw', 'Draw Walls (D)'],
-          ...(canUseZones ? [['zone', 'Draw Zone (Z)']] : []) as [EditMode, string][],
-          ['room', 'Room Label (R)'],
-          ['marker', 'Place Marker (M)'],
-        ] as [EditMode, string][]).map(([m, label]) => (
-          <button key={m} onClick={() => setMode(m)} title={label} style={btnStyle(mode === m ? 'tool-active' : 'tool')}>
-            {label.split(' (')[0]}
-          </button>
-        ))}
+        <button onClick={() => setMode('select')} title="Select (S)" style={btnStyle(mode === 'select' ? 'tool-active' : 'tool')}>Select</button>
+        {mode !== 'plan' && (
+          <>
+            <button onClick={() => setMode('draw')} title="Draw Walls (D)" style={btnStyle(mode === 'draw' ? 'tool-active' : 'tool')}>Draw Walls</button>
+            {canUseZones && <button onClick={() => setMode('zone')} title="Draw Zone (Z)" style={btnStyle(mode === 'zone' ? 'tool-active' : 'tool')}>Draw Zone</button>}
+            <button onClick={() => setMode('room')} title="Room Label (R)" style={btnStyle(mode === 'room' ? 'tool-active' : 'tool')}>Room Label</button>
+            <button onClick={() => setMode('marker')} title="Place Marker (M)" style={btnStyle(mode === 'marker' ? 'tool-active' : 'tool')}>Place Marker</button>
+          </>
+        )}
         {activeProject && (
           <button
             onClick={() => setMode(mode === 'plan' ? 'select' : 'plan')}
@@ -964,6 +975,7 @@ function App({ initialState }: { initialState: HomeMapState }) {
                       setActiveProjectId(null); setMode('select')
                     } else {
                       setActiveProjectId(p.id); setMode('plan')
+                      if (p.level_id) setActiveLevelId(p.level_id)
                     }
                   }}
                 >
