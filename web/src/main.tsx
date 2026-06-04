@@ -205,6 +205,21 @@ function btnStyle(variant: 'primary' | 'ghost' | 'danger' | 'tool' | 'tool-activ
   return base
 }
 
+function AutoSaveStatus({ saving, savePending, saveError, lastSavedAt, onRetry }: {
+  saving: boolean; savePending: boolean; saveError: string | null; lastSavedAt: Date | null; onRetry: () => void
+}) {
+  const base: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontFamily: 'sans-serif' }
+  if (saving || savePending) return <span style={{ ...base, color: '#999' }}>Saving…</span>
+  if (saveError) return (
+    <span style={{ ...base, color: '#dc2626' }}>
+      Save failed
+      <button onClick={onRetry} style={{ ...btnStyle('ghost'), padding: '0.1rem 0.4rem', fontSize: 10 }}>Retry</button>
+    </span>
+  )
+  if (lastSavedAt) return <span style={{ ...base, color: '#aaa' }}>✓ Saved</span>
+  return null
+}
+
 // ─── Level type options (enforces single ground floor) ────────────────────────
 
 const ALL_LEVEL_TYPES = Object.keys(LEVEL_TYPE_LABELS) as (keyof typeof LEVEL_TYPE_LABELS)[]
@@ -437,27 +452,36 @@ function App({ initialState }: { initialState: HomeMapState }) {
   // Save state
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [savePending, setSavePending] = useState(false)
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingSaveRef = useRef(false)
+  const latestSaveDataRef = useRef({ levelId: activeLevelId, level: activeLevel, walls: allWalls, configs: mapConfigs })
+  // Update ref every render so save callbacks always use the latest state
+  latestSaveDataRef.current = { levelId: activeLevelId, level: activeLevel, walls: allWalls, configs: mapConfigs }
 
   function scheduleAutoSave() {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     pendingSaveRef.current = true
+    setSavePending(true)
     saveTimerRef.current = setTimeout(() => {
       pendingSaveRef.current = false
       saveActiveLevel()
-    }, 1500)
+    }, 800)
   }
 
   async function saveActiveLevel() {
-    if (!activeLevel || !activeLevelId) return
+    const { levelId, level, walls, configs } = latestSaveDataRef.current
+    if (!level || !levelId) return
+    setSavePending(false)
     setSaving(true)
     setSaveError(null)
     try {
-      const wallsJson = JSON.stringify(allWalls[activeLevelId] ?? [])
-      const cfg = mapConfigs[activeLevelId]
+      const wallsJson = JSON.stringify(walls[levelId] ?? [])
+      const cfg = configs[levelId]
       const mapConfigJson = cfg ? JSON.stringify(cfg) : ''
-      await api.updateLevel(activeLevelId, activeLevel.name, activeLevel.type, wallsJson, mapConfigJson)
+      await api.updateLevel(levelId, level.name, level.type, wallsJson, mapConfigJson)
+      setLastSavedAt(new Date())
     } catch (_err) {
       setSaveError('Save failed')
     } finally {
@@ -468,22 +492,24 @@ function App({ initialState }: { initialState: HomeMapState }) {
   // Flush any pending debounced save before the user navigates away
   useEffect(() => {
     const handleBeforeUnload = () => {
-      if (!pendingSaveRef.current || !activeLevel || !activeLevelId) return
+      if (!pendingSaveRef.current) return
       clearTimeout(saveTimerRef.current!)
       pendingSaveRef.current = false
-      const wallsJson = JSON.stringify(allWalls[activeLevelId] ?? [])
-      const cfg = mapConfigs[activeLevelId]
+      const { levelId, level, walls, configs } = latestSaveDataRef.current
+      if (!level || !levelId) return
+      const wallsJson = JSON.stringify(walls[levelId] ?? [])
+      const cfg = configs[levelId]
       const mapConfigJson = cfg ? JSON.stringify(cfg) : ''
-      fetch(`/api/v1/levels/${activeLevelId}`, {
+      fetch(`/api/v1/levels/${levelId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: activeLevel.name, type: activeLevel.type, walls_json: wallsJson, map_config_json: mapConfigJson }),
+        body: JSON.stringify({ name: level.name, type: level.type, walls_json: wallsJson, map_config_json: mapConfigJson }),
         keepalive: true,
       })
     }
     window.addEventListener('beforeunload', handleBeforeUnload)
     return () => window.removeEventListener('beforeunload', handleBeforeUnload)
-  }, [activeLevelId, activeLevel, allWalls, mapConfigs])
+  }, [])
 
   // Wall mutations
   const handleWallsChange = useCallback((newWalls: WallSegment[]) => {
@@ -862,10 +888,7 @@ function App({ initialState }: { initialState: HomeMapState }) {
           ))}
         </select>
         <div style={{ width: 1, height: 24, background: PALETTE.border, margin: '0 4px' }} />
-        <button onClick={saveActiveLevel} disabled={saving || !activeLevel} style={btnStyle('primary')}>
-          {saving ? 'Saving…' : '💾 Save'}
-        </button>
-        {saveError && <span style={{ color: '#dc2626', fontSize: 12, fontFamily: 'sans-serif' }}>{saveError}</span>}
+        <AutoSaveStatus saving={saving} savePending={savePending} saveError={saveError} lastSavedAt={lastSavedAt} onRetry={saveActiveLevel} />
       </div>
 
       {/* Project banner */}
@@ -1263,8 +1286,10 @@ function App({ initialState }: { initialState: HomeMapState }) {
                 circuitLabel={markerCircuitPeers?.label ?? null}
                 circuitPeerCount={markerCircuitPeers?.peerIds.length ?? 0}
                 onUpdate={async (label, category, notes, roomId) => {
-                  const updated = await api.updateMarker(activeLevelId, selectedMarker.id, label, category, selectedMarker.x_coordinate, selectedMarker.y_coordinate, notes, roomId)
-                  setAllMarkers(ms => ms.map(m => m.id === updated.id ? updated : m))
+                  try {
+                    const updated = await api.updateMarker(activeLevelId, selectedMarker.id, label, category, selectedMarker.x_coordinate, selectedMarker.y_coordinate, notes, roomId)
+                    setAllMarkers(ms => ms.map(m => m.id === updated.id ? updated : m))
+                  } catch { setSaveError('Save failed') }
                 }}
                 onDelete={() => handleMarkerDelete(selectedMarker.id)}
               />
@@ -1273,8 +1298,10 @@ function App({ initialState }: { initialState: HomeMapState }) {
               <RoomProps
                 room={selectedRoom}
                 onUpdate={async (name) => {
-                  const updated = await api.updateRoom(activeLevelId, selectedRoom.id, name, selectedRoom.x_coordinate, selectedRoom.y_coordinate)
-                  setAllRooms(rs => rs.map(r => r.id === updated.id ? updated : r))
+                  try {
+                    const updated = await api.updateRoom(activeLevelId, selectedRoom.id, name, selectedRoom.x_coordinate, selectedRoom.y_coordinate)
+                    setAllRooms(rs => rs.map(r => r.id === updated.id ? updated : r))
+                  } catch { setSaveError('Save failed') }
                 }}
                 onDelete={() => handleRoomDelete(selectedRoom.id)}
               />
@@ -1283,8 +1310,10 @@ function App({ initialState }: { initialState: HomeMapState }) {
               <ZoneProps
                 zone={selectedZone}
                 onUpdate={async (name, type) => {
-                  const updated = await api.updateZone(activeLevelId, selectedZone.id, name, type, selectedZone.points_json)
-                  setAllZones(zs => zs.map(z => z.id === updated.id ? updated : z))
+                  try {
+                    const updated = await api.updateZone(activeLevelId, selectedZone.id, name, type, selectedZone.points_json)
+                    setAllZones(zs => zs.map(z => z.id === updated.id ? updated : z))
+                  } catch { setSaveError('Save failed') }
                 }}
                 onDelete={() => { handleZoneDelete(selectedZone.id); setSelection({ kind: 'none' }) }}
               />
@@ -1479,6 +1508,10 @@ function MarkerProps({ marker, levelId, rooms, circuitLabel, circuitPeerCount, o
   const [newEventNote, setNewEventNote] = useState('')
   const [addingEvent, setAddingEvent] = useState(false)
 
+  // Track latest values in a ref so blur/change handlers always read current state
+  const vals = useRef({ label, category, notes, roomId })
+  vals.current = { label, category, notes, roomId }
+
   useEffect(() => { setLabel(marker.label); setCategory(marker.category); setNotes(marker.notes); setRoomId(marker.room_id) }, [marker.id])
 
   useEffect(() => {
@@ -1488,6 +1521,11 @@ function MarkerProps({ marker, levelId, rooms, circuitLabel, circuitPeerCount, o
       .then(setEvents)
       .catch(console.error)
   }, [marker.id, levelId])
+
+  function save(overrides?: Partial<typeof vals.current>) {
+    const { label: l, category: c, notes: n, roomId: r } = { ...vals.current, ...overrides }
+    onUpdate(l, c, n, r)
+  }
 
   async function handleAddEvent() {
     if (addingEvent) return
@@ -1513,28 +1551,44 @@ function MarkerProps({ marker, levelId, rooms, circuitLabel, circuitPeerCount, o
         <span style={{ fontWeight: 600, color: PALETTE.text }}>{marker.label}</span>
       </div>
       <PropLabel>Label</PropLabel>
-      <input value={label} onChange={e => setLabel(e.target.value)} style={inputStyle} />
+      <input
+        value={label}
+        onChange={e => setLabel(e.target.value)}
+        onBlur={e => save({ label: e.target.value })}
+        style={inputStyle}
+      />
       <PropLabel>Category</PropLabel>
-      <select value={category} onChange={e => setCategory(e.target.value as MarkerCategory)} style={inputStyle}>
+      <select value={category} onChange={e => {
+        const c = e.target.value as MarkerCategory
+        setCategory(c)
+        save({ category: c })
+      }} style={inputStyle}>
         {(Object.keys(MARKER_CATEGORY_LABELS) as MarkerCategory[]).map(c => (
           <option key={c} value={c}>{MARKER_CATEGORY_LABELS[c]}</option>
         ))}
       </select>
       <PropLabel>Notes</PropLabel>
-      <textarea value={notes} onChange={e => setNotes(e.target.value)}
-        style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
+      <textarea
+        value={notes}
+        onChange={e => setNotes(e.target.value)}
+        onBlur={e => save({ notes: e.target.value })}
+        style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }}
+      />
       <PropRow label="Position" value={`${marker.x_coordinate.toFixed(1)}%, ${marker.y_coordinate.toFixed(1)}%`} />
       {(marker.category === 'OUTLET' || marker.category === 'SWITCH') && (
         <>
           <PropLabel>Room</PropLabel>
-          <select value={roomId ?? ''} onChange={e => setRoomId(e.target.value || null)} style={inputStyle}>
+          <select value={roomId ?? ''} onChange={e => {
+            const r = e.target.value || null
+            setRoomId(r)
+            save({ roomId: r })
+          }} style={inputStyle}>
             <option value="">— no room —</option>
             {rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         </>
       )}
       <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-        <button onClick={() => onUpdate(label, category, notes, roomId)} style={btnStyle('primary')}>Save</button>
         <button onClick={onDelete} style={btnStyle('danger')}>Delete</button>
       </div>
 
@@ -1610,10 +1664,14 @@ function RoomProps({ room, onUpdate, onDelete }: {
   return (
     <div style={{ fontFamily: 'sans-serif', fontSize: 12 }}>
       <PropLabel>Room Name</PropLabel>
-      <input value={name} onChange={e => setName(e.target.value)} style={inputStyle} />
+      <input
+        value={name}
+        onChange={e => setName(e.target.value)}
+        onBlur={e => onUpdate(e.target.value)}
+        style={inputStyle}
+      />
       <PropRow label="Position" value={`${room.x_coordinate.toFixed(1)}%, ${room.y_coordinate.toFixed(1)}%`} />
       <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-        <button onClick={() => onUpdate(name)} style={btnStyle('primary')}>Save</button>
         <button onClick={onDelete} style={btnStyle('danger')}>Delete</button>
       </div>
     </div>
@@ -1627,6 +1685,8 @@ function ZoneProps({ zone, onUpdate, onDelete }: {
 }) {
   const [name, setName] = useState(zone.name)
   const [type, setType] = useState<ZoneType>(zone.type)
+  const nameRef = useRef(name)
+  nameRef.current = name
   useEffect(() => { setName(zone.name); setType(zone.type) }, [zone.id])
   const colour = ZONE_TYPE_COLOURS[type]
   return (
@@ -1636,15 +1696,23 @@ function ZoneProps({ zone, onUpdate, onDelete }: {
         <span style={{ fontWeight: 600, color: PALETTE.text }}>{ZONE_TYPE_LABELS[zone.type]}</span>
       </div>
       <PropLabel>Name</PropLabel>
-      <input value={name} onChange={e => setName(e.target.value)} style={inputStyle} />
+      <input
+        value={name}
+        onChange={e => setName(e.target.value)}
+        onBlur={e => onUpdate(e.target.value, type)}
+        style={inputStyle}
+      />
       <PropLabel>Zone Type</PropLabel>
-      <select value={type} onChange={e => setType(e.target.value as ZoneType)} style={inputStyle}>
+      <select value={type} onChange={e => {
+        const t = e.target.value as ZoneType
+        setType(t)
+        onUpdate(nameRef.current, t)
+      }} style={inputStyle}>
         {(Object.keys(ZONE_TYPE_LABELS) as ZoneType[]).map(z => (
           <option key={z} value={z}>{ZONE_TYPE_LABELS[z]}</option>
         ))}
       </select>
       <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-        <button onClick={() => onUpdate(name, type)} style={btnStyle('primary')}>Save</button>
         <button onClick={onDelete} style={btnStyle('danger')}>Delete</button>
       </div>
     </div>
@@ -1660,9 +1728,18 @@ function ProjectMarkerProps({ marker, onUpdate, onDelete }: {
   const [category, setCategory] = useState<MarkerCategory>(marker.category)
   const [action, setAction] = useState<ProjectMarkerAction>(marker.action)
   const [notes, setNotes] = useState(marker.notes)
+
+  const vals = useRef({ label, category, action, notes })
+  vals.current = { label, category, action, notes }
+
   useEffect(() => {
     setLabel(marker.label); setCategory(marker.category); setAction(marker.action); setNotes(marker.notes)
   }, [marker.id])
+
+  function save(overrides?: Partial<typeof vals.current>) {
+    const { label: l, category: c, action: a, notes: n } = { ...vals.current, ...overrides }
+    onUpdate(l, c, a, n)
+  }
 
   const actionColour = PROJECT_MARKER_ACTION_COLOURS[action]
   return (
@@ -1675,24 +1752,41 @@ function ProjectMarkerProps({ marker, onUpdate, onDelete }: {
         {PROJECT_MARKER_ACTION_LABELS[action]} intent
       </div>
       <PropLabel>Label</PropLabel>
-      <input value={label} onChange={e => setLabel(e.target.value)} style={inputStyle} />
+      <input
+        value={label}
+        onChange={e => setLabel(e.target.value)}
+        onBlur={e => save({ label: e.target.value })}
+        style={inputStyle}
+      />
       <PropLabel>Category</PropLabel>
-      <select value={category} onChange={e => setCategory(e.target.value as MarkerCategory)} style={inputStyle}>
+      <select value={category} onChange={e => {
+        const c = e.target.value as MarkerCategory
+        setCategory(c)
+        save({ category: c })
+      }} style={inputStyle}>
         {(Object.keys(MARKER_CATEGORY_LABELS) as MarkerCategory[]).map(c => (
           <option key={c} value={c}>{MARKER_CATEGORY_LABELS[c]}</option>
         ))}
       </select>
       <PropLabel>Action</PropLabel>
-      <select value={action} onChange={e => setAction(e.target.value as ProjectMarkerAction)} style={{ ...inputStyle, color: actionColour }}>
+      <select value={action} onChange={e => {
+        const a = e.target.value as ProjectMarkerAction
+        setAction(a)
+        save({ action: a })
+      }} style={{ ...inputStyle, color: actionColour }}>
         {(['ADD', 'MODIFY', 'REMOVE'] as ProjectMarkerAction[]).map(a => (
           <option key={a} value={a} style={{ color: PROJECT_MARKER_ACTION_COLOURS[a] }}>{PROJECT_MARKER_ACTION_LABELS[a]}</option>
         ))}
       </select>
       <PropLabel>Notes</PropLabel>
-      <textarea value={notes} onChange={e => setNotes(e.target.value)} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
+      <textarea
+        value={notes}
+        onChange={e => setNotes(e.target.value)}
+        onBlur={e => save({ notes: e.target.value })}
+        style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }}
+      />
       <PropRow label="Position" value={`${marker.x_coordinate.toFixed(1)}%, ${marker.y_coordinate.toFixed(1)}%`} />
       <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-        <button onClick={() => onUpdate(label, category, action, notes)} style={btnStyle('primary')}>Save</button>
         <button onClick={onDelete} style={btnStyle('danger')}>Delete</button>
       </div>
     </div>
