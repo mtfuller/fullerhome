@@ -246,7 +246,10 @@ function nearestRoom(x: number, y: number, rooms: Room[]): Room | null {
   return nearest
 }
 
-const ZONE_LEVEL_TYPES: LevelType[] = ['GROUND', 'YARD', 'GARAGE']
+const EXTERIOR_ZONE_LEVEL_TYPES: LevelType[] = ['GROUND', 'YARD']
+const EXTERIOR_ZONE_TYPES: ZoneType[] = ['GRASS', 'DRIVEWAY', 'FLOWER_BED', 'PATIO', 'DECK', 'GARDEN', 'POOL', 'SIDEWALK', 'PARKING']
+const INTERIOR_ZONE_TYPES: ZoneType[] = ['COUNTERTOP', 'FURNITURE_AREA', 'CLOSET', 'BATHROOM', 'KITCHEN_AREA', 'STAIRCASE', 'CUSTOM']
+const ZONE_LEVEL_TYPES: LevelType[] = ['GROUND', 'YARD', 'GARAGE', 'BASEMENT', 'FLOOR_1', 'FLOOR_2', 'FLOOR_3', 'ATTIC']
 
 // ─── Main App ─────────────────────────────────────────────────────────────────
 
@@ -272,6 +275,8 @@ function App({ initialState }: { initialState: HomeMapState }) {
   const zones = allZones.filter(z => z.level_id === activeLevelId)
 
   const canUseZones = activeLevel ? (ZONE_LEVEL_TYPES as string[]).includes(activeLevel.type) : false
+  const isExteriorLevel = activeLevel ? (EXTERIOR_ZONE_LEVEL_TYPES as string[]).includes(activeLevel.type) : true
+  const availableZoneTypes: ZoneType[] = isExteriorLevel ? EXTERIOR_ZONE_TYPES : INTERIOR_ZONE_TYPES
 
   // Ghost levels: all other levels' data
   const ghostLevels: GhostLevel[] = levels
@@ -394,6 +399,15 @@ function App({ initialState }: { initialState: HomeMapState }) {
   useEffect(() => {
     if (mode === 'zone' && !canUseZones) setMode('select')
   }, [canUseZones]) // eslint-disable-line
+
+  // Reset selectedZoneType when switching levels so it matches the available zone category
+  useEffect(() => {
+    if (!activeLevel) return
+    const types = (EXTERIOR_ZONE_LEVEL_TYPES as string[]).includes(activeLevel.type) ? EXTERIOR_ZONE_TYPES : INTERIOR_ZONE_TYPES
+    if (!(types as string[]).includes(selectedZoneType)) {
+      setSelectedZoneType(types[0])
+    }
+  }, [activeLevelId]) // eslint-disable-line
 
   // Load breaker panels when circuit overlay opens
   useEffect(() => {
@@ -744,7 +758,10 @@ function App({ initialState }: { initialState: HomeMapState }) {
   const searchResults = useMemo((): SearchResult[] => {
     const q = searchQuery.trim().toLowerCase()
     if (!q) return []
-    const levelName = (id: string) => levels.find(l => l.id === id)?.name ?? '?'
+    const levelName = (id: string) => {
+      const lvl = levels.find(l => l.id === id)
+      return lvl ? (LEVEL_TYPE_LABELS[lvl.type] ?? lvl.type) : '?'
+    }
     const results: SearchResult[] = []
     allMarkers.forEach(m => {
       if (m.label.toLowerCase().includes(q) || m.notes.toLowerCase().includes(q))
@@ -851,7 +868,7 @@ function App({ initialState }: { initialState: HomeMapState }) {
               onChange={e => setSelectedZoneType(e.target.value as ZoneType)}
               style={{ fontSize: 12, padding: '0.2rem 0.4rem', border: `1px solid ${PALETTE.border}`, borderRadius: 4, fontFamily: 'sans-serif' }}
             >
-              {(Object.keys(ZONE_TYPE_LABELS) as ZoneType[]).map(z => (
+              {availableZoneTypes.map(z => (
                 <option key={z} value={z} style={{ color: ZONE_TYPE_COLOURS[z] }}>{ZONE_TYPE_LABELS[z]}</option>
               ))}
             </select>
@@ -944,8 +961,7 @@ function App({ initialState }: { initialState: HomeMapState }) {
                     border: `1px solid ${lvl.id === activeLevelId ? PALETTE.sage : PALETTE.border}`,
                   }}
                 >
-                  <div style={{ fontWeight: 500 }}>{lvl.name}</div>
-                  <div style={{ fontSize: 10, opacity: 0.7, marginTop: 1 }}>{LEVEL_TYPE_LABELS[lvl.type] ?? lvl.type}</div>
+                  <div style={{ fontWeight: 500 }}>{LEVEL_TYPE_LABELS[lvl.type] ?? lvl.type}</div>
                 </div>
               </div>
             ))}
@@ -954,10 +970,11 @@ function App({ initialState }: { initialState: HomeMapState }) {
             <button onClick={() => setAddLevelDialog(true)} style={{ ...btnStyle('primary'), width: '100%', textAlign: 'center' }}>+ Add Level</button>
             {activeLevel && (
               <>
-                <button onClick={() => setRenameLevelDialog(true)} style={{ ...btnStyle('ghost'), width: '100%', textAlign: 'center' }}>Edit Level</button>
+                <button onClick={() => setRenameLevelDialog(true)} style={{ ...btnStyle('ghost'), width: '100%', textAlign: 'center' }}>Change Type</button>
                 <button
                   onClick={async () => {
-                    if (!confirm(`Delete "${activeLevel.name}"? All walls, markers, rooms, and zones will be lost.`)) return
+                    const levelDisplayName = LEVEL_TYPE_LABELS[activeLevel.type] ?? activeLevel.type
+                    if (!confirm(`Delete "${levelDisplayName}"? All walls, markers, rooms, and zones will be lost.`)) return
                     await api.deleteLevel(activeLevelId!)
                     const remaining = levels.filter(l => l.id !== activeLevelId)
                     setLevels(remaining)
@@ -1119,7 +1136,7 @@ function App({ initialState }: { initialState: HomeMapState }) {
                         <div key={conn.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', borderBottom: `1px solid ${PALETTE.border}` }}>
                           <div style={{ width: 8, height: 8, borderRadius: 2, background: MARKER_CATEGORY_COLOURS[conn.marker_category] ?? '#888', flexShrink: 0 }} />
                           <span style={{ flex: 1, fontSize: 11, color: PALETTE.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{conn.marker_label}</span>
-                          <span style={{ fontSize: 10, color: '#aaa' }}>{levels.find(l => l.id === conn.level_id)?.name ?? '?'}</span>
+                          <span style={{ fontSize: 10, color: '#aaa' }}>{(() => { const l = levels.find(x => x.id === conn.level_id); return l ? (LEVEL_TYPE_LABELS[l.type] ?? l.type) : '?' })()}</span>
                         </div>
                       ))}
                       {circuitConnections.length > 0 && (
@@ -1340,7 +1357,6 @@ function App({ initialState }: { initialState: HomeMapState }) {
         <Dialog
           title="Add Level"
           fields={[
-            { label: 'Name', key: 'name', value: '' },
             {
               label: 'Type', key: 'type', type: 'select', value: 'GROUND',
               options: levelTypeOptions(levels),
@@ -1348,7 +1364,9 @@ function App({ initialState }: { initialState: HomeMapState }) {
           ]}
           onConfirm={async vals => {
             setAddLevelDialog(false)
-            const lvl = await api.createLevel(vals.name || 'New Level', vals.type || 'GROUND')
+            const type = vals.type || 'GROUND'
+            const name = LEVEL_TYPE_LABELS[type as LevelType] ?? type
+            const lvl = await api.createLevel(name, type)
             setLevels(prev => [...prev, lvl])
             setAllWalls(w => ({ ...w, [lvl.id]: [] }))
             setMapConfigs(m => ({ ...m, [lvl.id]: null }))
@@ -1359,9 +1377,8 @@ function App({ initialState }: { initialState: HomeMapState }) {
       )}
       {renameLevelDialog && activeLevel && (
         <Dialog
-          title="Edit Level"
+          title="Change Level Type"
           fields={[
-            { label: 'Name', key: 'name', value: activeLevel.name },
             {
               label: 'Type', key: 'type', type: 'select', value: activeLevel.type,
               options: levelTypeOptions(levels, activeLevelId!),
@@ -1369,7 +1386,9 @@ function App({ initialState }: { initialState: HomeMapState }) {
           ]}
           onConfirm={async vals => {
             setRenameLevelDialog(false)
-            const updated = await api.updateLevel(activeLevelId!, vals.name, vals.type, JSON.stringify(allWalls[activeLevelId!] ?? []))
+            const type = vals.type || activeLevel.type
+            const name = LEVEL_TYPE_LABELS[type as LevelType] ?? type
+            const updated = await api.updateLevel(activeLevelId!, name, type, JSON.stringify(allWalls[activeLevelId!] ?? []))
             setLevels(prev => prev.map(l => l.id === updated.id ? updated : l))
           }}
           onCancel={() => setRenameLevelDialog(false)}
@@ -1412,7 +1431,7 @@ function App({ initialState }: { initialState: HomeMapState }) {
         <Dialog
           title="Name This Zone"
           fields={[
-            { label: 'Zone Name (optional)', key: 'name', value: ZONE_TYPE_LABELS[zoneDialog.type] },
+            { label: zoneDialog.type === 'CUSTOM' ? 'Zone Name' : 'Zone Name (optional)', key: 'name', value: zoneDialog.type === 'CUSTOM' ? '' : ZONE_TYPE_LABELS[zoneDialog.type] },
           ]}
           onConfirm={async vals => {
             const d = zoneDialog

@@ -639,6 +639,7 @@ var electricalTmpl = template.Must(template.New("electrical").Parse(`<!DOCTYPE h
     <a href="/">Dashboard</a>
     <a href="/home-map">Home Map</a>
     <a href="/electrical">Electrical</a>
+    <a href="/projects">Projects</a>
   </nav>
   <div id="electrical-root" data-state="{{.StateJSON}}"></div>
   <script type="module" src="/static/breaker.js"></script>

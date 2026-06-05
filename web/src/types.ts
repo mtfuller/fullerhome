@@ -92,17 +92,27 @@ export interface AssetMarker {
 export type ZoneType =
   | 'GRASS' | 'DRIVEWAY' | 'FLOWER_BED' | 'PATIO' | 'DECK'
   | 'GARDEN' | 'POOL' | 'SIDEWALK' | 'PARKING'
+  | 'COUNTERTOP' | 'FURNITURE_AREA' | 'CLOSET' | 'BATHROOM'
+  | 'KITCHEN_AREA' | 'STAIRCASE' | 'CUSTOM'
 
 export const ZONE_TYPE_LABELS: Record<ZoneType, string> = {
   GRASS: 'Grass', DRIVEWAY: 'Driveway', FLOWER_BED: 'Flower Bed',
   PATIO: 'Patio', DECK: 'Deck', GARDEN: 'Garden',
   POOL: 'Pool', SIDEWALK: 'Sidewalk', PARKING: 'Parking',
+  COUNTERTOP: 'Countertop', FURNITURE_AREA: 'Furniture Area',
+  CLOSET: 'Closet', BATHROOM: 'Bathroom',
+  KITCHEN_AREA: 'Kitchen Area', STAIRCASE: 'Staircase',
+  CUSTOM: 'Custom Zone',
 }
 
 export const ZONE_TYPE_COLOURS: Record<ZoneType, string> = {
   GRASS: '#6b9e5e', DRIVEWAY: '#9e9e8e', FLOWER_BED: '#c4709a',
   PATIO: '#c8b89a', DECK: '#a07848', GARDEN: '#3e6b3e',
   POOL: '#5ba8c8', SIDEWALK: '#b0b0a0', PARKING: '#6c6c6c',
+  COUNTERTOP: '#d4b896', FURNITURE_AREA: '#a07848',
+  CLOSET: '#9e8070', BATHROOM: '#5ba8c8',
+  KITCHEN_AREA: '#d4a85c', STAIRCASE: '#b0b0a0',
+  CUSTOM: '#888888',
 }
 
 export interface Zone {
