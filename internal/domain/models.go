@@ -84,6 +84,14 @@ const (
 	ZonePool      ZoneType = "POOL"
 	ZoneSidewalk  ZoneType = "SIDEWALK"
 	ZoneParking   ZoneType = "PARKING"
+
+	ZoneCountertop    ZoneType = "COUNTERTOP"
+	ZoneFurnitureArea ZoneType = "FURNITURE_AREA"
+	ZoneCloset        ZoneType = "CLOSET"
+	ZoneBathroom      ZoneType = "BATHROOM"
+	ZoneKitchenArea   ZoneType = "KITCHEN_AREA"
+	ZoneStaircase     ZoneType = "STAIRCASE"
+	ZoneCustom        ZoneType = "CUSTOM"
 )
 
 // Zone represents a named filled area on a level (grass, driveway, flower bed, etc.).
